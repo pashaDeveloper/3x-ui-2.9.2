@@ -59,6 +59,10 @@ func TestSharedSubscriptionIncludesProxyAndWireGuard(t *testing.T) {
 	}
 
 	router := gin.New()
+	router.SetFuncMap(map[string]any{"i18n": func(key string, _ ...string) string { return key }})
+	if err := setEmbeddedTemplates(router); err != nil {
+		t.Fatal(err)
+	}
 	controller := &SUBController{subPath: "/sub/", subService: NewSubService(false, "-ieo")}
 	router.GET("/sub/:subid", controller.subs)
 	request := httptest.NewRequest("GET", "http://example.test/sub/"+account.ID, nil)
@@ -84,5 +88,20 @@ func TestSharedSubscriptionIncludesProxyAndWireGuard(t *testing.T) {
 	router.ServeHTTP(response, httptest.NewRequest("GET", "http://example.test/sub/"+token, nil))
 	if response.Code != 200 || !strings.HasPrefix(response.Body.String(), "[Interface]\n") {
 		t.Fatal("existing WireGuard download token stopped returning a native configuration")
+	}
+
+	request = httptest.NewRequest("GET", "http://example.test/sub/"+account.ID, nil)
+	request.Header.Set("Accept", "text/html")
+	response = httptest.NewRecorder()
+	router.ServeHTTP(response, request)
+	html := response.Body.String()
+	if response.Code != 200 || strings.Count(html, `class="subscription-config-qr"`) != 2 ||
+		strings.Contains(html, `id="qrcode"`) {
+		t.Fatal("mixed subscription must render one configuration QR per inbound")
+	}
+	for _, value := range []string{"vless://", "[Interface]", "[Peer]", "Endpoint = example.test:51820", "./" + token + "?download=1"} {
+		if !strings.Contains(html, value) {
+			t.Errorf("missing %q in mixed subscription page", value)
+		}
 	}
 }

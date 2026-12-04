@@ -105,6 +105,10 @@ func (a *SUBController) subs(c *gin.Context) {
 	scheme, host, hostWithPort, hostHeader := a.subService.ResolveRequest(c)
 	wantsHTML := strings.Contains(strings.ToLower(c.GetHeader("Accept")), "text/html") ||
 		c.Query("html") == "1" || strings.EqualFold(c.Query("view"), "html")
+	if wantsHTML {
+		c.Header("Cache-Control", "no-store")
+		c.Header("Referrer-Policy", "no-referrer")
+	}
 	if info, found, err := service.WireGuardSubscription(subId, host); found || err != nil {
 		c.Header("Cache-Control", "no-store")
 		if err != nil {
@@ -118,10 +122,12 @@ func (a *SUBController) subs(c *gin.Context) {
 				traffic.Up, traffic.Down, traffic.Total = info.Account.Up, info.Account.Down, info.Account.Total
 				traffic.ExpiryTime, traffic.ValidityStart = info.Account.ExpiryTime, info.Account.CreatedAt
 			}
-			page := a.subService.BuildPageData(subId, hostHeader, traffic, 0, nil,
+			page := a.subService.BuildPageData(subId, hostHeader, traffic, 0,
 				subURL, "", "", subscriptionAssetPath(c, subId))
-			c.Header("Referrer-Policy", "no-referrer")
-			renderSubscriptionPage(c, page, gin.H{"wireguard": info})
+			renderSubscriptionPage(c, page, gin.H{
+				"wireguard": info,
+				"configs":   []subscriptionEntry{wireGuardSubscriptionEntry(info)},
+			})
 			return
 		}
 		name := strings.TrimFunc(strings.Map(func(r rune) rune {
@@ -139,13 +145,13 @@ func (a *SUBController) subs(c *gin.Context) {
 		c.String(200, "%s", info.Config)
 		return
 	}
-	subs, lastOnline, traffic, err := a.subService.GetSubs(subId, host)
+	subs, lastOnline, traffic, err := a.subService.getSubs(subId, host)
 	if err != nil || len(subs) == 0 {
 		c.String(400, "Error!")
 	} else {
 		result := ""
 		for _, sub := range subs {
-			result += sub + "\n"
+			result += sub.Link + "\n"
 		}
 
 		// If the request expects HTML (e.g., browser) or explicitly asked (?html=1 or ?view=html), render the info page here
@@ -158,8 +164,8 @@ func (a *SUBController) subs(c *gin.Context) {
 			if !a.clashEnabled {
 				subClashURL = ""
 			}
-			page := a.subService.BuildPageData(subId, hostHeader, traffic, lastOnline, subs, subURL, subJsonURL, subClashURL, subscriptionAssetPath(c, subId))
-			renderSubscriptionPage(c, page, nil)
+			page := a.subService.BuildPageData(subId, hostHeader, traffic, lastOnline, subURL, subJsonURL, subClashURL, subscriptionAssetPath(c, subId))
+			renderSubscriptionPage(c, page, gin.H{"configs": subs})
 			return
 		}
 
@@ -205,7 +211,6 @@ func renderSubscriptionPage(c *gin.Context, page PageData, extra gin.H) {
 		"subUrl":        page.SubUrl,
 		"subJsonUrl":    page.SubJsonUrl,
 		"subClashUrl":   page.SubClashUrl,
-		"result":        page.Result,
 	}
 	for key, value := range extra {
 		data[key] = value

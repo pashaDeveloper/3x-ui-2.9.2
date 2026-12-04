@@ -159,6 +159,9 @@ func validateWireGuardDNS(servers []string) error {
 }
 
 type WireGuardSubscriptionInfo struct {
+	Token         string
+	InboundName   string
+	Port          int
 	Config        string
 	Link          string
 	Name          string
@@ -168,9 +171,9 @@ type WireGuardSubscriptionInfo struct {
 	Account       *model.SharedClient
 }
 
-// SharedWireGuardLinks finds peers by account ID, including peers created with
+// SharedWireGuardSubscriptions finds peers by account ID, including peers created with
 // their own download token before shared subscriptions were introduced.
-func SharedWireGuardLinks(accountID, host string) ([]string, error) {
+func SharedWireGuardSubscriptions(accountID, host string) ([]*WireGuardSubscriptionInfo, error) {
 	var tokens []string
 	err := database.GetDB().Raw(`
 		SELECT json_extract(peer.value, '$.subId')
@@ -186,17 +189,17 @@ func SharedWireGuardLinks(accountID, host string) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	var links []string
+	var subscriptions []*WireGuardSubscriptionInfo
 	for _, token := range tokens {
 		info, found, err := WireGuardSubscription(token, host)
 		if err != nil {
 			return nil, err
 		}
 		if found && info.Account != nil && info.Account.ID == accountID {
-			links = append(links, info.Link)
+			subscriptions = append(subscriptions, info)
 		}
 	}
-	return links, nil
+	return subscriptions, nil
 }
 
 func WireGuardSubscription(token, host string) (*WireGuardSubscriptionInfo, bool, error) {
@@ -299,6 +302,7 @@ func WireGuardSubscription(token, host string) (*WireGuardSubscriptionInfo, bool
 			Fragment: peer.Name,
 		}
 		info := &WireGuardSubscriptionInfo{
+			Token: token, InboundName: inbound.Remark, Port: inbound.Port,
 			Config: config.String(), Link: link.String(), Name: peer.Name, AllowedIPs: peer.AllowedIPs, Plan: peer.Package, ValidityStart: peer.ValidityStart,
 		}
 		if peer.SharedClientID != "" {

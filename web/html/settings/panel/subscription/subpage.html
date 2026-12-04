@@ -6,43 +6,29 @@
 <script src="{{ .base_path }}assets/js/util/index.js?{{ .cur_ver }}"></script>
 <script src="{{ .base_path }}assets/qrcode/qrious2.min.js?{{ .cur_ver }}"></script>
 <style>
-    .subscription-page .subscription-link-box {
-        cursor: pointer;
-        border-radius: 12px;
-        padding: 25px 20px 15px 20px;
-        margin-top: -12px;
-        word-break: break-all;
-        font-size: 13px;
-        line-height: 1.5;
-        text-align: left;
-        font-family: 'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace;
-        transition: all 0.3s;
-        box-shadow: 0 4px 6px rgba(0, 0, 0, 0.1);
+    .subscription-page .subscription-config {
+        margin-top: 20px;
+        padding-top: 16px;
+        border-top: 1px solid rgba(128, 128, 128, .35);
+        text-align: center;
     }
 
-    .dark.subscription-page .subscription-link-box {
-        background: rgba(0, 0, 0, 0.2);
-        border: 1px solid rgba(255, 255, 255, 0.1);
-        color: #fff;
+    .subscription-page .subscription-config-qr {
+        display: block;
+        width: min(100%, 300px);
+        height: auto;
+        margin: 0 auto 12px;
+        border-radius: 8px;
+        image-rendering: pixelated;
     }
 
-    .dark.subscription-page .subscription-link-box:hover {
-        background: rgba(0, 0, 0, 0.3);
-        border-color: rgba(255, 255, 255, 0.2);
+    .subscription-page .subscription-actions {
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: center;
+        gap: 8px;
     }
-
-    .light.subscription-page .subscription-link-box {
-        background: rgba(0, 0, 0, 0.03);
-        border: 1px solid rgba(0, 0, 0, 0.08);
-        color: rgba(0, 0, 0, 0.85);
-    }
-
-    .light.subscription-page .subscription-link-box:hover {
-        background: rgba(0, 0, 0, 0.05);
-        border-color: rgba(0, 0, 0, 0.14);
-    }
-
-    .subscription-page .wireguard-config {
+    .subscription-page .subscription-config-value {
         margin: 12px 0 0;
         padding: 14px;
         border: 1px solid currentColor;
@@ -106,55 +92,15 @@
                     </template>
 
                     <a-form layout="vertical">
+                        {{ if not .wireguard }}
                         <a-form-item>
-                            <a-space direction="vertical" align="center">
-                                <a-row type="flex" :gutter="[8,8]" justify="center" style="width:100%">
-                                    <a-col :xs="24" :sm="app.subJsonUrl || app.subClashUrl ? 12 : 24" style="text-align:center;">
-                                        <tr-qr-box class="qr-box">
-                                            <a-tag color="purple" class="qr-tag">
-                                                <span>{{ i18n
-                                                    "pages.settings.subSettings"}}</span>
-                                            </a-tag>
-                                            <tr-qr-bg class="qr-bg-sub">
-                                                <tr-qr-bg-inner class="qr-bg-sub-inner">
-                                                    <canvas id="qrcode" class="qr-cv" title='{{ i18n "copy" }}'
-                                                        @click="copy(app.subUrl)"></canvas>
-                                                </tr-qr-bg-inner>
-                                            </tr-qr-bg>
-                                        </tr-qr-box>
-                                    </a-col>
-                                    <a-col v-if="app.subJsonUrl" :xs="24" :sm="12" style="text-align:center;">
-                                        <tr-qr-box class="qr-box">
-                                            <a-tag color="purple" class="qr-tag">
-                                                <span>{{ i18n
-                                                    "pages.settings.subSettings"}}
-                                                    Json</span>
-                                            </a-tag>
-                                            <tr-qr-bg class="qr-bg-sub">
-                                                <tr-qr-bg-inner class="qr-bg-sub-inner">
-                                                    <canvas id="qrcode-subjson" class="qr-cv" title='{{ i18n "copy" }}'
-                                                        @click="copy(app.subJsonUrl)"></canvas>
-                                                </tr-qr-bg-inner>
-                                            </tr-qr-bg>
-                                        </tr-qr-box>
-                                    </a-col>
-                                    <a-col v-if="app.subClashUrl" :xs="24" :sm="12" style="text-align:center;">
-                                        <tr-qr-box class="qr-box">
-                                            <a-tag color="purple" class="qr-tag">
-                                                <span>Clash / Mihomo</span>
-                                            </a-tag>
-                                            <tr-qr-bg class="qr-bg-sub">
-                                                <tr-qr-bg-inner class="qr-bg-sub-inner">
-                                                    <canvas id="qrcode-subclash" class="qr-cv" title='{{ i18n "copy" }}'
-                                                        @click="copy(app.subClashUrl)"></canvas>
-                                                </tr-qr-bg-inner>
-                                            </tr-qr-bg>
-                                        </tr-qr-box>
-                                    </a-col>
-                                </a-row>
-                            </a-space>
+                            <div class="subscription-actions">
+                                <a-button icon="copy" @click="copy(app.subUrl)">{{ i18n "copy" }} · {{ i18n "subscription.title" }}</a-button>
+                                <a-button v-if="app.subJsonUrl" icon="copy" @click="copy(app.subJsonUrl)">JSON</a-button>
+                                <a-button v-if="app.subClashUrl" icon="copy" @click="copy(app.subClashUrl)">Clash / Mihomo</a-button>
+                            </div>
                         </a-form-item>
-
+                        {{ end }}
                         <a-form-item>
                             <a-descriptions bordered :column="1" size="small">
                                 {{ if .wireguard }}
@@ -246,30 +192,25 @@
                         </a-form-item>
                     </a-form>
 
-                    {{ if .wireguard }}
-                    <a-divider>WireGuard</a-divider>
-                    <a-space>
-                        <a-button icon="copy" @click="copyWireguardConfig">{{ i18n "wireguardPeers.copyConfig" }}</a-button>
-                        <a-button icon="download" href="?download=1">{{ i18n "wireguardPeers.downloadConfig" }}</a-button>
-                    </a-space>
-                    <pre class="wireguard-config" id="wireguard-config" v-pre dir="ltr">{{ .wireguard.Config }}</pre>
-                    {{ else }}
-                    <br />
-                    <div v-for="(link, idx) in links" :key="link"
-                        style="position: relative; margin-bottom: 20px; text-align: center;">
-                        <div class="qr-box" style="display: inline-block; width: 100%; max-width: 100%;">
-                            <a-tag color="purple"
-                                style="margin-bottom: -10px; position: relative; z-index: 2; box-shadow: 0 2px 4px rgba(0,0,0,0.2);">
-                                <span>[[ linkName(link, idx) ]]</span>
-                            </a-tag>
-                            <div @click="copy(link)" class="subscription-link-box">
-                                [[ link ]]
-                            </div>
+                    {{ range $index, $entry := .configs }}
+                    <section class="subscription-config" data-config-index="{{ $index }}">
+                        <h3 dir="auto">
+                            <span v-pre>{{ $entry.Protocol }} · {{ $entry.Port }}{{ with $entry.Name }} · {{ . }}{{ end }}</span>
+                        </h3>
+                        <canvas class="subscription-config-qr" role="img" aria-label="QR {{ $entry.Protocol }}"></canvas>
+                        <div class="subscription-actions">
+                            <a-button icon="copy" @click="exportConfigQR($event, true)">{{ i18n "qrImage.copy" }}</a-button>
+                            <a-button icon="download" @click="exportConfigQR($event, false)">{{ i18n "qrImage.download" }}</a-button>
+                            {{ if $entry.WireGuard }}
+                            <a-button icon="download" href="./{{ $entry.WireGuard.Token }}?download=1">{{ i18n "wireguardPeers.downloadConfig" }}</a-button>
+                            {{ end }}
+                            <a-button icon="copy" @click="copyConfig">{{ i18n "wireguardPeers.copyConfig" }}</a-button>
                         </div>
-                    </div>
+                        <pre class="subscription-config-value" v-pre dir="ltr">{{ if $entry.WireGuard }}{{ $entry.WireGuard.Config }}{{ else }}{{ $entry.Link }}{{ end }}</pre>
+                    </section>
+                    {{ end }}
 
-                    <br />
-
+                    {{ if not .wireguard }}
                     <a-form layout="vertical">
                         <a-form-item>
                             <a-row type="flex" justify="center" :gutter="[8,8]" style="width:100%">
@@ -330,6 +271,7 @@
 
 <!-- Bootstrap data for external JS -->
 <template id="subscription-data" data-sid="{{ .sId }}" data-sub-url="{{ .subUrl }}" data-subjson-url="{{ .subJsonUrl }}" data-subclash-url="{{ .subClashUrl }}"
+    data-copied='{{ i18n "copied" }}' data-qr-copy-failed='{{ i18n "qrImage.copyFailed" }}' data-qr-download-failed='{{ i18n "qrImage.downloadFailed" }}'
     data-download="{{ .download }}" data-upload="{{ .upload }}" data-used="{{ .used }}" data-total="{{ .total }}"
     data-remained="{{ .remained }}" data-expire="{{ .expire }}" data-lastonline="{{ .lastOnline }}"
     data-downloadbyte="{{ .downloadByte }}" data-uploadbyte="{{ .uploadByte }}" data-totalbyte="{{ .totalByte }}"
@@ -339,10 +281,9 @@
     data-validity-start="{{ .validityStart }}"
     {{ end }}
     data-datepicker="{{ .datepicker }}"></template>
-<textarea id="subscription-links" style="display:none">{{ range .result }}{{ . }}
-{{ end }}</textarea>
+
 
 {{template "component/aThemeSwitch" .}}
-<script src="{{ .base_path }}assets/js/subscription.js?{{ .cur_ver }}&amp;rev=remaining-traffic-validity"></script>
+<script src="{{ .base_path }}assets/js/subscription.js?{{ .cur_ver }}&amp;rev=inbound-configs"></script>
 
 {{ template "page/body_end" .}}

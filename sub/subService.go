@@ -39,10 +39,21 @@ func NewSubService(showInfo bool, remarkModel string) *SubService {
 	}
 }
 
-// GetSubs retrieves subscription links for a given subscription ID and host.
-func (s SubService) GetSubs(subId string, host string) ([]string, int64, xray.ClientTraffic, error) {
+type subscriptionEntry struct {
+	Link, Name, Protocol string
+	Port                 int
+	WireGuard            *service.WireGuardSubscriptionInfo
+}
+
+func wireGuardSubscriptionEntry(info *service.WireGuardSubscriptionInfo) subscriptionEntry {
+	return subscriptionEntry{
+		Link: info.Link, Name: info.InboundName, Protocol: "WireGuard", Port: info.Port, WireGuard: info,
+	}
+}
+
+func (s SubService) getSubs(subId string, host string) ([]subscriptionEntry, int64, xray.ClientTraffic, error) {
 	s.address = host
-	var result []string
+	var result []subscriptionEntry
 	var traffic xray.ClientTraffic
 	var lastOnline int64
 	var clientTraffics []xray.ClientTraffic
@@ -74,7 +85,11 @@ func (s SubService) GetSubs(subId string, host string) ([]string, int64, xray.Cl
 		for _, client := range clients {
 			if client.Enable && client.SubID == subId {
 				link := s.getLink(inbound, client.Email)
-				result = append(result, link)
+				if link != "" {
+					result = append(result, subscriptionEntry{
+						Link: link, Name: inbound.Remark, Protocol: strings.ToUpper(string(inbound.Protocol)), Port: inbound.Port,
+					})
+				}
 				ct := s.getClientTraffics(inbound.ClientStats, client.Email)
 				ct.ValidityStart = client.CreatedAt
 				clientTraffics = append(clientTraffics, ct)
@@ -118,11 +133,13 @@ func (s SubService) GetSubs(subId string, host string) ([]string, int64, xray.Cl
 			return nil, 0, traffic, err
 		}
 		if account.ID != "" {
-			links, err := service.SharedWireGuardLinks(account.ID, host)
+			peers, err := service.SharedWireGuardSubscriptions(account.ID, host)
 			if err != nil {
 				return nil, 0, traffic, err
 			}
-			result = append(result, links...)
+			for _, peer := range peers {
+				result = append(result, wireGuardSubscriptionEntry(peer))
+			}
 			traffic.Up, traffic.Down, traffic.Total = account.Up, account.Down, account.Total
 			traffic.ExpiryTime, traffic.ValidityStart = account.ExpiryTime, account.CreatedAt
 		}
@@ -1234,7 +1251,6 @@ type PageData struct {
 	SubUrl        string
 	SubJsonUrl    string
 	SubClashUrl   string
-	Result        []string
 }
 
 // ResolveRequest extracts scheme and host info from request/headers consistently.
@@ -1348,7 +1364,7 @@ func (s *SubService) joinPathWithID(basePath, subId string) string {
 
 // BuildPageData parses header and prepares the template view model.
 // BuildPageData constructs page data for rendering the subscription information page.
-func (s *SubService) BuildPageData(subId string, hostHeader string, traffic xray.ClientTraffic, lastOnline int64, subs []string, subURL, subJsonURL, subClashURL string, basePath string) PageData {
+func (s *SubService) BuildPageData(subId string, hostHeader string, traffic xray.ClientTraffic, lastOnline int64, subURL, subJsonURL, subClashURL string, basePath string) PageData {
 	download := common.FormatTraffic(traffic.Down)
 	upload := common.FormatTraffic(traffic.Up)
 	total := "∞"
@@ -1384,7 +1400,6 @@ func (s *SubService) BuildPageData(subId string, hostHeader string, traffic xray
 		SubUrl:        subURL,
 		SubJsonUrl:    subJsonURL,
 		SubClashUrl:   subClashURL,
-		Result:        subs,
 	}
 }
 

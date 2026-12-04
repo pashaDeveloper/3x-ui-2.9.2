@@ -2,9 +2,6 @@
   // Vue app for Subscription page
   const el = document.getElementById('subscription-data');
   if (!el) return;
-  const textarea = document.getElementById('subscription-links');
-  const rawLinks = (textarea?.value || '').split('\n').filter(Boolean);
-
   const data = {
     sId: el.getAttribute('data-sid') || '',
     subUrl: el.getAttribute('data-sub-url') || '',
@@ -30,17 +27,6 @@
     data.lastOnlineMs *= 1000;
   }
 
-  function renderLink(item) {
-    return (
-      Vue.h('a-list-item', {}, [
-        Vue.h('a-space', { props: { size: 'small' } }, [
-          Vue.h('a-button', { props: { size: 'small' }, on: { click: () => copy(item) } }, [Vue.h('a-icon', { props: { type: 'copy' } })]),
-          Vue.h('span', { class: 'break-all' }, item)
-        ])
-      ])
-    );
-  }
-
   function copy(text) {
     ClipboardManager.copyText(text).then(ok => {
       const messageType = ok ? 'success' : 'error';
@@ -52,39 +38,14 @@
     window.location.href = url;
   }
 
-  function drawQR(value) {
-    try {
-      new QRious({ element: document.getElementById('qrcode'), value, size: 220 });
-    } catch (e) {
-      console.warn(e);
-    }
+  function configCanvas(event) {
+    return event.currentTarget.closest('.subscription-config').querySelector('.subscription-config-qr');
   }
 
-  // Try to extract a human label (email/ps) from different link types
-  function linkName(link, idx) {
-    try {
-      if (link.startsWith('vmess://')) {
-        const json = JSON.parse(atob(link.replace('vmess://', '')));
-        if (json.ps) return json.ps;
-        if (json.add && json.id) return json.add; // fallback host
-      } else if (link.startsWith('vless://') || link.startsWith('trojan://')) {
-        const hashIdx = link.indexOf('#');
-        if (hashIdx !== -1) return decodeURIComponent(link.substring(hashIdx + 1));
-        const qIdx = link.indexOf('?');
-        if (qIdx !== -1) {
-          const qs = new URL('http://x/?' + link.substring(qIdx + 1, hashIdx !== -1 ? hashIdx : undefined)).searchParams;
-          if (qs.get('remark')) return qs.get('remark');
-          if (qs.get('email')) return qs.get('email');
-        }
-        const at = link.indexOf('@');
-        const protSep = link.indexOf('://');
-        if (at !== -1 && protSep !== -1) return link.substring(protSep + 3, at);
-      } else if (link.startsWith('ss://')) {
-        const hashIdx = link.indexOf('#');
-        if (hashIdx !== -1) return decodeURIComponent(link.substring(hashIdx + 1));
-      }
-    } catch (e) { /* ignore and fallback */ }
-    return 'Link ' + (idx + 1);
+  function qrBlob(canvas) {
+    return new Promise((resolve, reject) => {
+      canvas.toBlob(blob => blob ? resolve(blob) : reject(new Error('PNG rendering failed')), 'image/png');
+    });
   }
 
   const app = new Vue({
@@ -93,29 +54,22 @@
     data: {
       themeSwitcher,
       app: data,
-      links: rawLinks,
       lang: '',
       now: Date.now(),
       viewportWidth: (typeof window !== 'undefined' ? window.innerWidth : 1024),
     },
     async mounted() {
       this.lang = LanguageManager.getLanguage();
-      const tpl = document.getElementById('subscription-data');
-      const sj = tpl ? tpl.getAttribute('data-subjson-url') : '';
-      const sc = tpl ? tpl.getAttribute('data-subclash-url') : '';
-      if (sj) this.app.subJsonUrl = sj;
-      if (sc) this.app.subClashUrl = sc;
-      drawQR(this.app.subUrl);
-      try {
-        const elJson = document.getElementById('qrcode-subjson');
-        if (elJson && this.app.subJsonUrl) {
-          new QRious({ element: elJson, value: this.app.subJsonUrl, size: 220 });
+      for (const section of document.querySelectorAll('.subscription-config')) {
+        const canvas = section.querySelector('.subscription-config-qr');
+        const value = section.querySelector('.subscription-config-value').textContent;
+        try {
+          new QRious({ element: canvas, value, size: 420, padding: 18, level: 'L' });
+          canvas.dataset.ready = 'true';
+        } catch (error) {
+          canvas.hidden = true;
         }
-        const elClash = document.getElementById('qrcode-subclash');
-        if (elClash && this.app.subClashUrl) {
-          new QRious({ element: elClash, value: this.app.subClashUrl, size: 220 });
-        }
-      } catch (e) { /* ignore */ }
+      }
       this._onResize = () => { this.viewportWidth = window.innerWidth; };
       window.addEventListener('resize', this._onResize);
       this._clock = setInterval(() => { this.now = Date.now(); }, 60000);
@@ -182,16 +136,33 @@
       }
     },
     methods: {
-      renderLink,
       copy,
-      copyWireguardConfig() {
-        const config = document.getElementById('wireguard-config')?.textContent;
-        if (config) copy(config);
-      },
       open,
-      linkName,
-      i18nLabel(key) {
-        return '{{ i18n "' + key + '" }}';
+      copyConfig(event) {
+        const section = event.currentTarget.closest('.subscription-config');
+        copy(section.querySelector('.subscription-config-value').textContent);
+      },
+      async exportConfigQR(event, copyImage) {
+        try {
+          const canvas = configCanvas(event);
+          if (!canvas.dataset.ready) throw new Error('QR unavailable');
+          if (copyImage) {
+            if (!navigator.clipboard?.write || typeof ClipboardItem === 'undefined') {
+              throw new Error('Image clipboard unavailable');
+            }
+            await navigator.clipboard.write([new ClipboardItem({ 'image/png': qrBlob(canvas) })]);
+            this.$message.success(el.dataset.copied);
+            return;
+          }
+          const index = Number(canvas.closest('.subscription-config').dataset.configIndex) + 1;
+          const link = document.createElement('a');
+          link.href = URL.createObjectURL(await qrBlob(canvas));
+          link.download = 'config-' + index + '.png';
+          link.click();
+          setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+        } catch (error) {
+          this.$message.error(copyImage ? el.dataset.qrCopyFailed : el.dataset.qrDownloadFailed);
+        }
       },
     },
   });

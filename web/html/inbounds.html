@@ -903,6 +903,13 @@
         </a-select>
       </a-form-item>
       {{ if not .fixed_client_limits }}
+      <a-form-item v-if="clientPresets.length" label='{{ i18n "clientPresets.title" }}'>
+        <a-select :value="sharedClientPresetKey" :disabled="sharedClientSaving" @change="setSharedClientPlan">
+          <a-select-option v-for="preset in clientPresets" :key="preset.volumeGB + ':' + preset.days">
+            [[ preset.volumeGB ]] GB · [[ preset.days ]] {{ i18n "day" }}
+          </a-select-option>
+        </a-select>
+      </a-form-item>
       <a-form-item label='{{ i18n "clientPresets.volume" }}'>
         <a-input-number v-model="sharedClientForm.volumeGB" :min="0" :max="1048576" :precision="0" :disabled="sharedClientSaving"></a-input-number>
       </a-form-item>
@@ -1147,12 +1154,25 @@
       pageSize: 0,
     },
     methods: {
-      openSharedClient() {
+      async openSharedClient() {
+        await this.loadClientPresets();
+        const preset = this.clientPresets.find(plan => plan.default);
         this.sharedClientInbounds = this.dbInbounds.filter(inbound => inbound.enable &&
           ['vmess', 'vless', 'trojan', 'shadowsocks', 'hysteria', 'wireguard'].includes(inbound.protocol));
-        this.sharedClientForm = {name: '', volumeGB: 0, days: 0, inboundIds: this.sharedClientInbounds.map(inbound => inbound.id)};
+        this.sharedClientForm = {
+          name: '',
+          volumeGB: preset?.volumeGB ?? 0,
+          days: preset?.days ?? 0,
+          inboundIds: this.sharedClientInbounds.map(inbound => inbound.id)
+        };
         this.sharedClientURL = '';
         this.sharedClientVisible = true;
+      },
+      setSharedClientPlan(key) {
+        const preset = this.clientPresets.find(plan => plan.volumeGB + ':' + plan.days === key);
+        if (!preset) return;
+        this.sharedClientForm.volumeGB = preset.volumeGB;
+        this.sharedClientForm.days = preset.days;
       },
       async submitSharedClient() {
         if (this.sharedClientURL) {
@@ -2386,6 +2406,11 @@
       }
     },
     computed: {
+      sharedClientPresetKey() {
+        const {volumeGB, days} = this.sharedClientForm;
+        const preset = this.clientPresets.find(plan => plan.volumeGB === volumeGB && plan.days === days);
+        return preset ? volumeGB + ':' + days : undefined;
+      },
       total() {
         let down = 0, up = 0, allTime = 0;
         let clients = 0, deactive = [], depleted = [], expiring = [];
