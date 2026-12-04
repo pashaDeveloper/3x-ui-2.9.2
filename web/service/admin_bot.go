@@ -1,0 +1,574 @@
+package service
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"html"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"github.com/google/uuid"
+	"github.com/mhsanaei/3x-ui/v2/database"
+	"github.com/mhsanaei/3x-ui/v2/database/model"
+	"github.com/mhsanaei/3x-ui/v2/logger"
+	"github.com/mhsanaei/3x-ui/v2/util/common"
+	"github.com/mhsanaei/3x-ui/v2/xray"
+	"github.com/mymmrac/telego"
+	"github.com/shirou/gopsutil/v4/cpu"
+	"github.com/shirou/gopsutil/v4/mem"
+)
+
+const (
+	adminBotAddLabel     = "افزودن مشتری"
+	adminBotSupportLabel = "دریافت پشتیبانی"
+	adminBotOnlineLabel  = "کاربران آنلاین"
+	adminBotSystemLabel  = "وضعیت سیستم"
+	adminBotStatsLabel   = "آمار"
+	adminBotAdminsLabel  = "مدیران"
+)
+
+// RunAdminBots starts scoped Telegram receivers for the lifetime of the panel.
+func RunAdminBots(ctx context.Context) {
+	type receiver struct {
+		token  string
+		cancel context.CancelFunc
+	}
+	running := make(map[int]receiver)
+	ticker := time.NewTicker(10 * time.Second)
+	defer ticker.Stop()
+	for {
+		var admins []model.User
+		settings := SettingService{}
+		panelToken, err := settings.GetTgBotToken()
+		if err == nil && database.GetDB().Where("admin_bot_token <> '' AND admin_telegram_id > 0 AND is_superuser = ?", false).Find(&admins).Error == nil {
+			configured := make(map[int]string, len(admins))
+			panelBotID, _, _ := strings.Cut(panelToken, ":")
+			for _, admin := range admins {
+				botID, _, _ := strings.Cut(admin.AdminBotToken, ":")
+				if botID != panelBotID {
+					configured[admin.Id] = admin.AdminBotToken
+				}
+			}
+			for id, bot := range running {
+				if configured[id] != bot.token {
+					bot.cancel()
+					delete(running, id)
+				}
+			}
+			for id, token := range configured {
+				if _, exists := running[id]; exists {
+					continue
+				}
+				botCtx, cancel := context.WithCancel(ctx)
+				running[id] = receiver{token: token, cancel: cancel}
+				go receiveAdminBot(botCtx, id, token)
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+	}
+}
+
+func receiveAdminBot(ctx context.Context, adminID int, token string) {
+	settings := SettingService{}
+	proxy, _ := settings.GetTgBotProxy()
+	bot, err := (&Tgbot{}).NewBot(token, proxy, "")
+	if err != nil {
+		logger.Warningf("Could not initialize Telegram bot for administrator %d", adminID)
+		return
+	}
+	updates, err := bot.UpdatesViaLongPolling(ctx, &telego.GetUpdatesParams{
+		Timeout: 20, AllowedUpdates: []string{"message"},
+	})
+	if err != nil {
+		logger.Warningf("Could not start Telegram polling for administrator %d", adminID)
+		return
+	}
+	menu := &telego.ReplyKeyboardMarkup{
+		Keyboard: [][]telego.KeyboardButton{
+			{{Text: adminBotAddLabel}, {Text: adminBotSupportLabel}},
+			{{Text: adminBotOnlineLabel}, {Text: adminBotSystemLabel}},
+			{{Text: adminBotStatsLabel}},
+		},
+		ResizeKeyboard: true,
+		IsPersistent:   true,
+	}
+	addingClient := false
+	for update := range updates {
+		message := update.Message
+		if message == nil || message.From == nil || message.Chat.Type != "private" {
+			continue
+		}
+		var admin model.User
+		if database.GetDB().First(&admin, adminID).Error != nil || admin.IsSuperuser ||
+			admin.AdminBotToken != token || message.From.ID != admin.AdminTelegramID ||
+			message.Chat.ID != admin.AdminTelegramID {
+			continue
+		}
+		input := strings.TrimSpace(message.Text)
+		switch input {
+		case adminBotAddLabel:
+			addingClient = true
+		case adminBotSupportLabel, adminBotOnlineLabel, adminBotSystemLabel, adminBotStatsLabel:
+			addingClient = false
+		default:
+			if strings.HasPrefix(input, "/") {
+				addingClient = false
+			} else if addingClient && input != "" {
+				input = "/add_client " + input
+				addingClient = false
+			}
+		}
+		reply := adminBotCommand(admin, input)
+		if reply != "" {
+			_, _ = bot.SendMessage(ctx, &telego.SendMessageParams{
+				ChatID: telego.ChatID{ID: message.Chat.ID}, Text: reply, ReplyMarkup: menu,
+			})
+		}
+	}
+}
+
+func adminBotCommand(admin model.User, text string) string {
+	inbounds := InboundService{}
+	switch text {
+	case adminBotAddLabel:
+		list := adminBotCommand(admin, "/inbounds")
+		return "شناسهٔ ورودی و نام مشتری را در یک پیام بفرستید. نمونه: 12 ali\nبرای لغو /cancel را بفرستید.\n\n" + list
+	case adminBotSupportLabel, "/support":
+		url, err := (&SettingService{}).GetSubSupportUrl()
+		if err != nil || strings.TrimSpace(url) == "" {
+			return "لینک پشتیبانی در پنل تنظیم نشده است."
+		}
+		return "لینک پشتیبانی\n" + strings.TrimSpace(url)
+	case adminBotOnlineLabel, "/online":
+		return adminBotOnlineClients(admin.Id, &inbounds)
+	case adminBotSystemLabel, "/system":
+		return adminBotSystemStatus()
+	case adminBotStatsLabel, "/stats":
+		stats, err := collectBotStats()
+		if err != nil {
+			return "دریافت آمار ممکن نشد."
+		}
+		return stats.byOwner[admin.Id].format("آمار مشتریان شما")
+	}
+	args := strings.Fields(text)
+	if len(args) == 0 {
+		return ""
+	}
+	switch args[0] {
+	case "/start", "/help":
+		return "یک گزینه از منو انتخاب کنید.\n\n/inbounds — list assigned inbounds\n/clients <inbound_id> [page]\n/status <email>\n/enable <email>\n/disable <email>"
+	case "/cancel":
+		return "عملیات لغو شد."
+	case "/add_client":
+		if len(args) != 3 {
+			return "روش وارد کردن: /add_client 12 ali"
+		}
+		id, _ := strconv.Atoi(args[1])
+		return adminBotCreateClient(admin, &inbounds, id, args[2])
+	case "/inbounds":
+		list, err := inbounds.GetInbounds(admin.Id)
+		if err != nil || len(list) == 0 {
+			return "No inbounds available."
+		}
+		var lines strings.Builder
+		for _, inbound := range list {
+			line := fmt.Sprintf("%d — %s\n", inbound.Id, inbound.Remark)
+			if lines.Len()+len(line) > 3500 {
+				break
+			}
+			lines.WriteString(line)
+		}
+		return lines.String()
+	case "/clients":
+		if len(args) < 2 || len(args) > 3 {
+			return "Usage: /clients <inbound_id> [page]"
+		}
+		id, _ := strconv.Atoi(args[1])
+		if id <= 0 {
+			return "Inbound unavailable."
+		}
+		inbound, err := inbounds.GetInbound(id)
+		if err != nil || inbound == nil || !admin.CanAccessInbound(*inbound) {
+			return "Inbound unavailable."
+		}
+		clients, err := inbounds.GetClients(inbound)
+		if err != nil {
+			return "Unable to list clients."
+		}
+		page := 1
+		if len(args) == 3 {
+			page, _ = strconv.Atoi(args[2])
+		}
+		const size = 10
+		pages := (len(clients) + size - 1) / size
+		if page < 1 || page > pages {
+			return "No clients on this page."
+		}
+		var lines strings.Builder
+		fmt.Fprintf(&lines, "Page %d/%d\n", page, pages)
+		for _, client := range clients[(page-1)*size : min(page*size, len(clients))] {
+			fmt.Fprintln(&lines, adminBotClientLabel(client.Email, client.Enable))
+		}
+		return lines.String()
+	case "/status", "/enable", "/disable":
+		if len(args) != 2 {
+			return "Usage: " + args[0] + " <email>"
+		}
+		traffic, inbound, err := inbounds.GetClientInboundByEmail(args[1])
+		if err != nil || traffic == nil || inbound == nil || !admin.CanAccessInbound(*inbound) {
+			return "Client unavailable."
+		}
+		if args[0] == "/status" {
+			return adminBotClientLabel(traffic.Email, traffic.Enable)
+		}
+		enable := args[0] == "/enable"
+		_, restart, err := inbounds.updateClientEnable(inbound, traffic.Email, &enable)
+		if err != nil {
+			return "Unable to update client."
+		}
+		if restart {
+			(&XrayService{}).SetToNeedRestart()
+		}
+		return adminBotClientLabel(traffic.Email, enable)
+	default:
+		if strings.HasPrefix(text, "/") {
+			return ""
+		}
+		return adminBotSearchClients(admin.Id, text, &inbounds)
+	}
+}
+
+func adminBotSearchClients(adminID int, query string, service *InboundService) string {
+	inbounds, err := service.GetInbounds(adminID)
+	if err != nil {
+		return "جست‌وجوی مشتری ممکن نشد."
+	}
+	var result strings.Builder
+	query = strings.ToLower(query)
+	now := time.Now().UnixMilli()
+	for _, inbound := range inbounds {
+		for _, client := range inbound.ClientStats {
+			if !strings.Contains(strings.ToLower(client.Email), query) {
+				continue
+			}
+			state := "غیرفعال"
+			switch {
+			case client.ExpiryTime > 0 && client.ExpiryTime <= now:
+				state = "منقضی"
+			case client.Enable:
+				state = "فعال"
+			}
+			name := []rune(client.Email)
+			line := fmt.Sprintf("%s · ورودی %d · %s · مصرف %s\n",
+				string(name[:min(150, len(name))]), inbound.Id, state, common.FormatTraffic(client.Up+client.Down))
+			if result.Len()+len(line) > 3500 {
+				return result.String() + "\nنتایج بیشتر وجود دارد. نام دقیق‌تری وارد کنید."
+			}
+			result.WriteString(line)
+		}
+	}
+	if result.Len() == 0 {
+		return "مشتری‌ای با این نام پیدا نشد."
+	}
+	return result.String()
+}
+
+func botClientOwner(inbound *model.Inbound, client xray.ClientTraffic) int {
+	if client.CreatorAdminID > 0 {
+		return client.CreatorAdminID
+	}
+	return inbound.UserId
+}
+
+type botClientStats struct {
+	total, active, online, expired int
+	used                           int64
+}
+
+func (s *botClientStats) add(client xray.ClientTraffic, expired, online bool) {
+	s.total++
+	s.used += client.Up + client.Down
+	if expired {
+		s.expired++
+	}
+	if client.Enable && !expired {
+		s.active++
+	}
+	if online {
+		s.online++
+	}
+}
+
+func (s botClientStats) format(title string) string {
+	return fmt.Sprintf("%s\nکل مشتریان: %d | فعال: %d | آنلاین: %d | منقضی: %d\nمصرف دورهٔ جاری: %s",
+		title, s.total, s.active, s.online, s.expired, common.FormatTraffic(s.used))
+}
+
+type botStats struct {
+	total   botClientStats
+	byOwner map[int]botClientStats
+}
+
+func collectBotStats() (botStats, error) {
+	service := InboundService{}
+	inbounds, err := service.GetAllInbounds()
+	if err != nil {
+		return botStats{}, err
+	}
+	online := make(map[string]bool)
+	for _, email := range service.GetOnlineClients() {
+		online[email] = true
+	}
+	now := time.Now().UnixMilli()
+	stats := botStats{byOwner: make(map[int]botClientStats)}
+	for _, inbound := range inbounds {
+		for _, client := range inbound.ClientStats {
+			expired := client.ExpiryTime > 0 && client.ExpiryTime <= now
+			owner := botClientOwner(inbound, client)
+			entry := stats.byOwner[owner]
+			entry.add(client, expired, online[client.Email])
+			stats.byOwner[owner] = entry
+			stats.total.add(client, expired, online[client.Email])
+		}
+	}
+	return stats, nil
+}
+
+func (t *Tgbot) sendClientStats(chatID int64, byAdmin bool) {
+	stats, err := collectBotStats()
+	if err != nil {
+		t.SendMsgToTgbot(chatID, "دریافت آمار ممکن نشد.")
+		return
+	}
+	if !byAdmin {
+		t.SendMsgToTgbot(chatID, stats.total.format("آمار کل مشتریان"))
+		return
+	}
+	var admins []model.User
+	if err := database.GetDB().Select("id", "username").Where("is_superuser = ?", false).Order("username").Find(&admins).Error; err != nil {
+		t.SendMsgToTgbot(chatID, "دریافت گزارش مدیران ممکن نشد.")
+		return
+	}
+	if len(admins) == 0 {
+		t.SendMsgToTgbot(chatID, "مدیر دیگری ثبت نشده است.")
+		return
+	}
+	var report strings.Builder
+	fmt.Fprintf(&report, "گزارش مدیران (%d)", len(admins))
+	for _, admin := range admins {
+		name := []rune(admin.Username)
+		report.WriteString("\r\n\r\n")
+		report.WriteString(stats.byOwner[admin.Id].format(html.EscapeString(string(name[:min(150, len(name))]))))
+	}
+	t.SendMsgToTgbot(chatID, report.String())
+}
+
+func (t *Tgbot) sendOwnerExpiryReports() {
+	var admins []model.User
+	if err := database.GetDB().Find(&admins).Error; err != nil {
+		logger.Warning("Unable to load Telegram expiry report recipients", err)
+		return
+	}
+	inbounds, err := t.inboundService.GetAllInbounds()
+	if err != nil {
+		logger.Warning("Unable to load clients for Telegram expiry reports", err)
+		return
+	}
+	expireDays, _ := t.settingService.GetExpireDiff()
+	trafficGB, _ := t.settingService.GetTrafficDiff()
+	now := time.Now().UnixMilli()
+	expiryThreshold := int64(expireDays) * 86400000
+	trafficThreshold := int64(trafficGB) << 30
+	reports := make(map[int][]string)
+	for _, inbound := range inbounds {
+		for _, client := range inbound.ClientStats {
+			reason := ""
+			switch {
+			case client.ExpiryTime > 0 && client.ExpiryTime <= now:
+				reason = "منقضی"
+			case inbound.Enable && client.Enable && client.ExpiryTime > 0 && client.ExpiryTime-now < expiryThreshold:
+				reason = "نزدیک انقضا"
+			case inbound.Enable && client.Enable && client.Total > 0 && client.Total-client.Up-client.Down < trafficThreshold:
+				reason = "نزدیک پایان حجم"
+			default:
+				continue
+			}
+			name := []rune(client.Email)
+			owner := botClientOwner(inbound, client)
+			reports[owner] = append(reports[owner], string(name[:min(150, len(name))])+" · "+reason)
+		}
+	}
+	panelToken, err := t.settingService.GetTgBotToken()
+	if err != nil {
+		return
+	}
+	panelBotID, _, _ := strings.Cut(panelToken, ":")
+	proxy, _ := t.settingService.GetTgBotProxy()
+	superusers := 0
+	for _, admin := range admins {
+		if admin.IsSuperuser {
+			superusers++
+		}
+	}
+	for _, admin := range admins {
+		lines := reports[admin.Id]
+		if len(lines) == 0 {
+			continue
+		}
+		if admin.IsSuperuser {
+			chatID := admin.AdminTelegramID
+			if chatID == 0 && superusers == 1 && len(adminIds) == 1 {
+				chatID = adminIds[0]
+			}
+			if chatID > 0 && checkAdmin(chatID) {
+				t.SendMsgToTgbot(chatID, "گزارش انقضا و حجم مشتریان شما\r\n\r\n"+html.EscapeString(strings.Join(lines, "\r\n\r\n")))
+			}
+			continue
+		}
+		botID, _, _ := strings.Cut(admin.AdminBotToken, ":")
+		if botID == "" || botID == panelBotID || admin.AdminTelegramID <= 0 {
+			continue
+		}
+		bot, err := t.NewBot(admin.AdminBotToken, proxy, "")
+		if err != nil {
+			logger.Warningf("Unable to initialize expiry report bot for administrator %d", admin.Id)
+			continue
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		const title = "گزارش انقضا و حجم مشتریان شما"
+		message := title
+		for _, line := range lines {
+			if len(message)+len(line) > 3500 {
+				sendAdminExpiryMessage(ctx, bot, admin, message)
+				message = title
+			}
+			message += "\n" + line
+		}
+		sendAdminExpiryMessage(ctx, bot, admin, message)
+		cancel()
+	}
+}
+
+func sendAdminExpiryMessage(ctx context.Context, bot *telego.Bot, admin model.User, text string) {
+	_, err := bot.SendMessage(ctx, &telego.SendMessageParams{
+		ChatID: telego.ChatID{ID: admin.AdminTelegramID},
+		Text:   text,
+	})
+	if err != nil {
+		logger.Warningf("Unable to deliver the expiry report to administrator %d", admin.Id)
+	}
+}
+
+func adminBotSystemStatus() string {
+	cpuUsage, memoryUsage := "در دسترس نیست", "در دسترس نیست"
+	if usage, err := cpu.Percent(200*time.Millisecond, false); err == nil && len(usage) > 0 {
+		cpuUsage = fmt.Sprintf("%.1f%%", usage[0])
+	}
+	if usage, err := mem.VirtualMemory(); err == nil {
+		memoryUsage = fmt.Sprintf("%.1f / %.1f MiB", float64(usage.Used)/(1<<20), float64(usage.Total)/(1<<20))
+	}
+	xrayStatus := "متوقف"
+	if (&XrayService{}).IsXrayRunning() {
+		xrayStatus = "در حال اجرا"
+	}
+	return fmt.Sprintf("وضعیت سیستم\nCPU: %s\nRAM: %s\nXray: %s", cpuUsage, memoryUsage, xrayStatus)
+}
+
+func adminBotOnlineClients(adminID int, service *InboundService) string {
+	online := service.GetOnlineClients()
+	if len(online) == 0 {
+		return "هیچ کاربری آنلاین نیست."
+	}
+	inbounds, err := service.GetInbounds(adminID)
+	if err != nil {
+		return "دریافت فهرست کاربران آنلاین ممکن نشد."
+	}
+	allowed := make(map[string]bool)
+	for _, inbound := range inbounds {
+		for _, client := range inbound.ClientStats {
+			allowed[client.Email] = true
+		}
+	}
+	names := make([]string, 0)
+	for _, email := range online {
+		if allowed[email] {
+			names = append(names, email)
+			delete(allowed, email)
+		}
+	}
+	if len(names) == 0 {
+		return "هیچ کاربری در ورودی‌های شما آنلاین نیست."
+	}
+	slices.Sort(names)
+	var reply strings.Builder
+	fmt.Fprintf(&reply, "کاربران آنلاین در ورودی‌های شما: %d\n", len(names))
+	for _, name := range names {
+		runes := []rune(name)
+		line := "\n" + string(runes[:min(150, len(runes))])
+		if reply.Len()+len(line) > 3500 {
+			reply.WriteString("\n…")
+			break
+		}
+		reply.WriteString(line)
+	}
+	return reply.String()
+}
+
+func adminBotCreateClient(admin model.User, service *InboundService, id int, email string) string {
+	if id <= 0 || utf8.RuneCountInString(email) > 150 {
+		return "شناسهٔ ورودی یا نام مشتری معتبر نیست."
+	}
+	inbound, err := service.GetInbound(id)
+	if err != nil || inbound == nil || !admin.CanAccessInbound(*inbound) {
+		return "این ورودی در دسترس شما نیست."
+	}
+	credential := uuid.New().String()
+	client := model.Client{Email: email, Enable: true, SubID: uuid.New().String()}
+	switch inbound.Protocol {
+	case model.VMESS:
+		client.ID, client.Security = credential, "auto"
+	case model.VLESS:
+		client.ID = credential
+	case model.Trojan:
+		client.Password = credential
+	case model.Shadowsocks:
+		client.Password = (&Tgbot{}).randomShadowSocksPassword()
+	case model.Hysteria:
+		client.Auth = credential
+	default:
+		return "افزودن مشتری برای پروتکل این ورودی از طریق ربات ممکن نیست."
+	}
+	if admin.HasFixedClientLimits() {
+		client.TotalGB = admin.DefaultClientGB << 30
+		client.ExpiryTime = time.Now().AddDate(0, 0, admin.DefaultClientDays).UnixMilli()
+	}
+	settings, err := json.Marshal(map[string][]model.Client{"clients": {client}})
+	if err != nil {
+		return "آماده‌سازی اطلاعات مشتری ممکن نشد."
+	}
+	restart, err := service.AddInboundClient(&model.Inbound{Id: id, Settings: string(settings)}, admin.Id)
+	if err != nil {
+		return "افزودن مشتری ممکن نشد. نام مشتری و تنظیمات ورودی را بررسی کنید."
+	}
+	if restart {
+		(&XrayService{}).SetToNeedRestart()
+	}
+	return fmt.Sprintf("مشتری %s به ورودی %d اضافه شد.", email, id)
+}
+
+func adminBotClientLabel(email string, enabled bool) string {
+	state := "disabled"
+	if enabled {
+		state = "enabled"
+	}
+	runes := []rune(email)
+	return string(runes[:min(150, len(runes))]) + " — " + state
+}

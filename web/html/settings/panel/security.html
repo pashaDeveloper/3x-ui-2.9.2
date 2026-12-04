@@ -1,0 +1,194 @@
+{{define "settings/panel/security"}}
+<a-collapse default-active-key="admins">
+    <a-collapse-panel key="admins" header='{{ i18n "admins.title" }}'>
+        <a-alert type="info" show-icon message='{{ i18n "admins.periodInfo" }}' style="margin-bottom:16px"></a-alert>
+        <a-space style="margin-bottom:16px" wrap>
+            <a-button type="primary" icon="plus" :disabled="adminBusy" @click="openAdminCreate"
+                title='{{ i18n "admins.create" }}' aria-label='{{ i18n "admins.create" }}'
+                style="background-color:#16803c;border-color:#16803c;color:#fff"></a-button>
+        </a-space>
+        <a-modal :visible="adminCreateVisible" :title="adminEditTarget ? '{{ i18n "admins.edit" }}' : '{{ i18n "admins.create" }}'"
+            :closable="!adminBusy" :mask-closable="false" :destroy-on-close="true" @cancel="closeAdminCreate">
+            <a-steps v-if="!adminEditTarget || !adminEditTarget.isSuperuser" :current="adminCreateStep" size="small" style="margin-bottom:20px">
+                <a-step title='{{ i18n "admins.credentialsStep" }}'></a-step>
+                <a-step title='{{ i18n "admins.botStep" }}'></a-step>
+                <a-step title='{{ i18n "admins.accessStep" }}'></a-step>
+            </a-steps>
+            <a-form layout="vertical">
+                <template v-if="adminCreateStep === 0">
+                <a-form-item label='{{ i18n "username" }}' required>
+                    <a-input v-model="adminForm.username" autocomplete="off" :disabled="adminBusy"></a-input>
+                </a-form-item>
+                <a-form-item label='{{ i18n "password" }}' :required="!adminEditTarget"
+                    :extra="adminEditTarget ? '{{ i18n "admins.keepPassword" }}' : ''">
+                    <a-input v-model="adminForm.password" type="password" autocomplete="new-password">
+                        <template #suffix>
+                            <a-button size="small" type="link" icon="copy" :disabled="!adminForm.password"
+                                title='{{ i18n "admins.copyPassword" }}' aria-label='{{ i18n "admins.copyPassword" }}'
+                                @click="copyAdminPassword"></a-button>
+                        </template>
+                    </a-input>
+                </a-form-item>
+                <a-form-item label='{{ i18n "admins.repeatPassword" }}' :required="!adminEditTarget || !!adminForm.password">
+                    <a-input-password v-model="adminForm.repeatPassword" autocomplete="new-password"></a-input-password>
+                </a-form-item>
+                </template>
+                <template v-else-if="adminCreateStep === 1">
+                    <a-form-item label='{{ i18n "admins.botToken" }}'
+                        :extra="adminBotConfigured ? '{{ i18n "admins.keepBotToken" }}' : '{{ i18n "admins.botHelp" }}'">
+                        <a-input-password v-model="adminForm.botToken" autocomplete="new-password" :disabled="adminForm.removeBot"></a-input-password>
+                    </a-form-item>
+                    <a-form-item label='{{ i18n "admins.telegramId" }}'>
+                        <a-input v-model="adminForm.telegramId" inputmode="numeric" autocomplete="off" :disabled="adminForm.removeBot"></a-input>
+                    </a-form-item>
+                    <a-checkbox v-if="adminBotConfigured" v-model="adminForm.removeBot">{{ i18n "admins.removeBot" }}</a-checkbox>
+                </template>
+                <template v-else>
+                    <a-form-item label='{{ i18n "admins.allowedInbounds" }}'>
+                        <a-select v-model="adminForm.inboundIds" mode="multiple" :options="adminInboundOptions"
+                            option-filter-prop="label" :disabled="adminBusy"></a-select>
+                    </a-form-item>
+                    <a-form-item label='{{ i18n "admins.clientPolicy" }}'>
+                        <a-radio-group v-model="adminForm.clientPolicy" :disabled="adminBusy">
+                            <a-radio value="custom">{{ i18n "admins.customLimits" }}</a-radio>
+                            <a-radio value="defaults">{{ i18n "admins.fixedLimits" }}</a-radio>
+                        </a-radio-group>
+                    </a-form-item>
+                </template>
+            </a-form>
+            <template #footer>
+                <a-button :disabled="adminBusy" @click="closeAdminCreate">{{ i18n "cancel" }}</a-button>
+                <a-button v-if="adminCreateStep > 0" :disabled="adminBusy" @click="adminCreateStep--">{{ i18n "admins.back" }}</a-button>
+                <a-button type="primary" :loading="adminBusy" @click="advanceAdminCreate">
+                    <template v-if="adminCreateStep < 2 && (!adminEditTarget || !adminEditTarget.isSuperuser)">{{ i18n "admins.next" }}</template>
+                    <template v-else-if="adminEditTarget">{{ i18n "save" }}</template>
+                    <template v-else>{{ i18n "admins.create" }}</template>
+                </a-button>
+            </template>
+        </a-modal>
+        <a-table :data-source="admins" row-key="id" :loading="adminBusy" :scroll="{x:850}">
+            <a-table-column key="username" data-index="username" title='{{ i18n "username" }}'>
+                <template slot-scope="name, admin">[[ name ]] <a-tag v-if="admin.isSuperuser" color="blue">{{ i18n "admins.superuser" }}</a-tag></template>
+            </a-table-column>
+            <a-table-column key="currentClients" data-index="currentClients" title='{{ i18n "admins.currentClients" }}'></a-table-column>
+            <a-table-column key="onlineClients" data-index="onlineClients" title='{{ i18n "admins.onlineClients" }}'>
+                <template slot-scope="online"><a-tag color="blue">[[ online ]]</a-tag></template>
+            </a-table-column>
+            <a-table-column key="periodClients" data-index="periodClients" title='{{ i18n "admins.periodClients" }}'></a-table-column>
+            <a-table-column key="periodBytes" data-index="periodBytes" title='{{ i18n "admins.periodBytes" }}'>
+                <template slot-scope="bytes">[[ SizeFormatter.sizeFormat(bytes) ]]</template>
+            </a-table-column>
+            <a-table-column key="periodStartedAt" data-index="periodStartedAt" title='{{ i18n "admins.periodStart" }}'>
+                <template slot-scope="date">[[ new Date(date).toLocaleString() ]]</template>
+            </a-table-column>
+            <a-table-column key="actions" title='{{ i18n "pages.inbounds.operate" }}'>
+                <template slot-scope="text, admin">
+                    <a-space :size="4" style="white-space:nowrap">
+                        <a-button size="small" type="link" icon="info-circle" :disabled="adminBusy"
+                            title='{{ i18n "admins.info" }}' aria-label='{{ i18n "admins.info" }}'
+                            @click="openAdminInfo(admin)"></a-button>
+                        <a-button size="small" type="link" icon="edit" :disabled="adminBusy"
+                            title='{{ i18n "edit" }}' aria-label='{{ i18n "edit" }}'
+                            @click="openAdminEdit(admin)"></a-button>
+                        <a-button size="small" type="link" icon="retweet" :disabled="adminBusy"
+                            title='{{ i18n "admins.reset" }}' aria-label='{{ i18n "admins.reset" }}'
+                            @click="confirmAdminReset(admin)"></a-button>
+                        <a-button v-if="!admin.isSuperuser" size="small" type="link" icon="delete" :disabled="adminBusy"
+                            title='{{ i18n "admins.delete" }}' aria-label='{{ i18n "admins.delete" }}'
+                            :style="adminBusy ? {} : { color: '#ff4d4f' }"
+                            @click="openAdminDelete(admin)"></a-button>
+                    </a-space>
+                </template>
+            </a-table-column>
+        </a-table>
+        <a-modal :visible="!!adminInfoTarget" title='{{ i18n "admins.info" }}' :footer="null" @cancel="adminInfoTarget = null">
+            <a-spin :spinning="adminInfoLoading">
+                <div v-if="adminInfo">
+                    <a-space wrap style="margin-bottom:12px">
+                        <strong>[[ adminInfo.admin.username ]]</strong>
+                        <a-tag v-if="adminInfo.admin.periodStartedAt" color="blue">
+                            {{ i18n "admins.periodStart" }} · [[ IntlUtil.formatDate(adminInfo.admin.periodStartedAt) ]]
+                        </a-tag>
+                    </a-space>
+                    <a-table :data-source="adminInfo.summary" row-key="label" :show-header="false"
+                        :pagination="false" style="margin-bottom:16px">
+                        <a-table-column data-index="label"></a-table-column>
+                        <a-table-column data-index="value">
+                            <template slot-scope="value, metric">
+                                <a-tag v-if="metric.color" :color="metric.color">[[ value ]]</a-tag>
+                                <span v-else>[[ value ]]</span>
+                            </template>
+                        </a-table-column>
+                    </a-table>
+                    <a-table :data-source="adminInfo.volumeGroups" row-key="bytes" :pagination="false">
+                        <a-table-column key="bytes" data-index="bytes" title='{{ i18n "admins.volume" }}'>
+                            <template slot-scope="bytes">
+                                <span v-if="bytes === 0">{{ i18n "admins.unlimited" }}</span>
+                                <span v-else>[[ SizeFormatter.sizeFormat(bytes) ]]</span>
+                            </template>
+                        </a-table-column>
+                        <a-table-column key="count" data-index="count" title='{{ i18n "admins.currentClients" }}'></a-table-column>
+                        <a-table-column key="active" data-index="active" title='{{ i18n "admins.activeClients" }}'></a-table-column>
+                        <a-table-column key="inactive" data-index="inactive" title='{{ i18n "admins.inactiveClients" }}'></a-table-column>
+                    </a-table>
+                </div>
+                <div v-else-if="adminInfoLoading" style="min-height:80px"></div>
+            </a-spin>
+        </a-modal>
+        <a-modal :visible="!!deleteAdminTarget" title='{{ i18n "admins.delete" }}'
+            :closable="!adminBusy" :mask-closable="false" :confirm-loading="adminBusy"
+            ok-type="danger"
+            :cancel-button-props="{ props: { disabled: adminBusy } }"
+            ok-text='{{ i18n "confirm" }}' cancel-text='{{ i18n "cancel" }}'
+            @ok="deleteAdmin" @cancel="closeAdminDelete">
+            <p v-if="deleteAdminTarget"><strong>[[ deleteAdminTarget.username ]]</strong></p>
+            <a-radio-group v-model="adminDeleteMode" :disabled="adminBusy">
+                <a-space direction="vertical">
+                    <a-radio value="account">{{ i18n "admins.deleteAccountOnly" }}</a-radio>
+                    <a-radio value="purge">{{ i18n "admins.deleteWithClients" }}</a-radio>
+                </a-space>
+            </a-radio-group>
+        </a-modal>
+    </a-collapse-panel>
+    <a-collapse-panel key="1" header='{{ i18n "pages.settings.security.admin"}}'>
+        <a-setting-list-item paddings="small">
+            <template #title>{{ i18n "pages.settings.oldUsername"}}</template>
+            <template #control>
+                <a-input autocomplete="username" v-model="user.oldUsername"></a-input>
+            </template>
+        </a-setting-list-item>
+        <a-setting-list-item paddings="small">
+            <template #title>{{ i18n "pages.settings.currentPassword"}}</template>
+            <template #control>
+                <a-input-password autocomplete="current-password" v-model="user.oldPassword"></a-input-password>
+            </template>
+        </a-setting-list-item>
+        <a-setting-list-item paddings="small">
+            <template #title>{{ i18n "pages.settings.newUsername"}}</template>
+            <template #control>
+                <a-input v-model="user.newUsername"></a-input>
+            </template>
+        </a-setting-list-item>
+        <a-setting-list-item paddings="small">
+            <template #title>{{ i18n "pages.settings.newPassword"}}</template>
+            <template #control>
+                <a-input-password autocomplete="new-password" v-model="user.newPassword"></a-input-password>
+            </template>
+        </a-setting-list-item>
+        <a-list-item>
+            <a-space direction="horizontal" :style="{ padding: '0 20px' }">
+                <a-button type="primary" @click="updateUser">{{ i18n "confirm" }}</a-button>
+            </a-space>
+        </a-list-item>
+    </a-collapse-panel>
+    <a-collapse-panel key="2" header='{{ i18n "pages.settings.security.twoFactor" }}'>
+        <a-setting-list-item paddings="small">
+            <template #title>{{ i18n "pages.settings.security.twoFactorEnable" }}</template>
+            <template #description>{{ i18n "pages.settings.security.twoFactorEnableDesc" }}</template>
+            <template #control>
+                <a-switch @click="toggleTwoFactor" :checked="allSetting.twoFactorEnable"></a-switch>
+            </template>
+        </a-setting-list-item>
+    </a-collapse-panel>
+</a-collapse>
+{{end}}

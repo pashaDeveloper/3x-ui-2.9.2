@@ -1,0 +1,134 @@
+package wireguard
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/xtls/xray-core/core"
+	"github.com/xtls/xray-core/features/stats"
+)
+
+type wireGuardPeerCounters struct {
+	up, down       stats.Counter
+	lastRX, lastTX int64
+}
+
+type wireGuardPeerStats struct {
+	tun        Tunnel
+	peers      map[string]*wireGuardPeerCounters
+	stop, done chan struct{}
+	closeOnce  sync.Once
+	closeErr   error
+}
+
+func startWireGuardPeerStats(instance *core.Instance, tun Tunnel, conf *DeviceConfig) *wireGuardPeerStats {
+	tracker := &wireGuardPeerStats{
+		tun:   tun,
+		peers: make(map[string]*wireGuardPeerCounters),
+		stop:  make(chan struct{}),
+		done:  make(chan struct{}),
+	}
+	manager, _ := instance.GetFeature(stats.ManagerType()).(stats.Manager)
+	if manager != nil {
+		if marker, err := stats.GetOrRegisterCounter(manager, "wireguard>>>peer-accounting"); err == nil {
+			marker.Set(1)
+		}
+	}
+	for _, peer := range conf.Peers {
+		if manager == nil {
+			break
+		}
+		key := strings.ToLower(peer.PublicKey)
+		hash := sha256.Sum256([]byte(strings.ToLower(conf.SecretKey) + ":" + key))
+		prefix := "wireguard>>>" + hex.EncodeToString(hash[:]) + ">>>traffic>>>"
+		up, upErr := stats.GetOrRegisterCounter(manager, prefix+"uplink")
+		down, downErr := stats.GetOrRegisterCounter(manager, prefix+"downlink")
+		if upErr == nil && downErr == nil {
+			tracker.peers[key] = &wireGuardPeerCounters{up: up, down: down}
+		}
+	}
+	go tracker.run()
+	return tracker
+}
+
+func (s *Server) Close() error {
+	tracker := s.peerStats
+	if tracker == nil {
+		return nil
+	}
+	tracker.closeOnce.Do(func() {
+		close(tracker.stop)
+		<-tracker.done
+		tracker.closeErr = tracker.tun.Close()
+	})
+	return tracker.closeErr
+}
+
+func (t *tunnel) peerSnapshot() (string, error) {
+	t.rw.Lock()
+	defer t.rw.Unlock()
+	if t.device == nil {
+		return "", errors.New("WireGuard device is closed")
+	}
+	return t.device.IpcGet()
+}
+
+func (t *wireGuardPeerStats) run() {
+	defer close(t.done)
+	snapshot, ok := t.tun.(interface{ peerSnapshot() (string, error) })
+	if !ok || len(t.peers) == 0 {
+		return
+	}
+	ticker := time.NewTicker(time.Second)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ticker.C:
+			if data, err := snapshot.peerSnapshot(); err == nil {
+				t.collect(data)
+			}
+		case <-t.stop:
+			if data, err := snapshot.peerSnapshot(); err == nil {
+				t.collect(data)
+			}
+			return
+		}
+	}
+}
+
+func (t *wireGuardPeerStats) collect(data string) {
+	var peer *wireGuardPeerCounters
+	for _, line := range strings.Split(data, "\n") {
+		field, value, ok := strings.Cut(line, "=")
+		if !ok {
+			continue
+		}
+		switch field {
+		case "public_key":
+			peer = t.peers[value]
+		case "rx_bytes", "tx_bytes":
+			if peer == nil {
+				continue
+			}
+			total, err := strconv.ParseInt(value, 10, 64)
+			if err != nil || total < 0 {
+				continue
+			}
+			counter, last := peer.up, &peer.lastRX
+			if field == "tx_bytes" {
+				counter, last = peer.down, &peer.lastTX
+			}
+			if total >= *last {
+				counter.Add(total - *last)
+			} else {
+				counter.Add(total)
+			}
+			*last = total
+		}
+	}
+}

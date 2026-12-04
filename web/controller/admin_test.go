@@ -1,0 +1,455 @@
+package controller
+
+import (
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/gin-contrib/sessions"
+	"github.com/gin-contrib/sessions/cookie"
+	"github.com/gin-gonic/gin"
+	"github.com/mhsanaei/3x-ui/v2/database"
+	"github.com/mhsanaei/3x-ui/v2/database/model"
+	"github.com/mhsanaei/3x-ui/v2/logger"
+	"github.com/mhsanaei/3x-ui/v2/util/crypto"
+	"github.com/mhsanaei/3x-ui/v2/web/global"
+	"github.com/mhsanaei/3x-ui/v2/web/service"
+	"github.com/mhsanaei/3x-ui/v2/web/session"
+	"github.com/mhsanaei/3x-ui/v2/xray"
+	"github.com/op/go-logging"
+	"github.com/robfig/cron/v3"
+)
+
+type adminTestServer struct{ scheduler *cron.Cron }
+
+func (s adminTestServer) GetCron() *cron.Cron     { return s.scheduler }
+func (s adminTestServer) GetCtx() context.Context { return context.Background() }
+func (s adminTestServer) GetWSHub() any           { return nil }
+
+func TestDelegatedAdminsAreIsolated(t *testing.T) {
+	t.Setenv("XUI_LOG_FOLDER", t.TempDir())
+	logger.InitLogger(logging.ERROR)
+	global.SetWebServer(adminTestServer{scheduler: cron.New()})
+	t.Cleanup(func() { global.SetWebServer(nil) })
+	gin.SetMode(gin.TestMode)
+	if err := database.InitDB(filepath.Join(t.TempDir(), "panel.db")); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { database.CloseDB() })
+	db := database.GetDB()
+	check := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	var root model.User
+	check(db.First(&root).Error)
+	hash, err := crypto.HashPasswordAsBcrypt("password123")
+	check(err)
+	one := model.User{Username: "one", Password: hash}
+	two := model.User{Username: "two", Password: hash}
+	check(db.Create(&one).Error)
+	check(db.Create(&two).Error)
+	in1 := model.Inbound{UserId: one.Id, Tag: "one", Settings: `{"clients":[{"id":"shared","email":"one@example"}]}`}
+	in2 := model.Inbound{UserId: two.Id, Tag: "two", Settings: `{"clients":[{"id":"shared","email":"two@example"}]}`}
+	check(db.Create(&in1).Error)
+	check(db.Create(&in2).Error)
+	check(db.Create(&xray.ClientTraffic{InboundId: in1.Id, Email: "one@example"}).Error)
+	check(db.Create(&xray.ClientTraffic{InboundId: in2.Id, Email: "two@example"}).Error)
+	r := gin.New()
+	r.Use(sessions.Sessions("test", cookie.NewStore([]byte("test-secret-1234567890123456789012"))))
+	r.GET("/test-login/:id", func(c *gin.Context) {
+		var u model.User
+		check(db.First(&u, c.Param("id")).Error)
+		session.SetLoginUser(c, &u)
+		check(sessions.Default(c).Save())
+	})
+	NewAPIController(r.Group(""), nil)
+	NewXUIController(r.Group(""))
+	r.GET("/ws", NewWebSocketController(nil).HandleWebSocket)
+	login := func(id int) *http.Cookie {
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, httptest.NewRequest("GET", fmt.Sprintf("/test-login/%d", id), nil))
+		return w.Result().Cookies()[0]
+	}
+	rootCookie, oneCookie := login(root.Id), login(one.Id)
+	request := func(method, path, body string, auth *http.Cookie) *httptest.ResponseRecorder {
+		t.Helper()
+		req := httptest.NewRequest(method, path, strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		if strings.HasPrefix(body, "{") {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		if auth != nil {
+			req.AddCookie(auth)
+		}
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, req)
+		return w
+	}
+	for _, tc := range []struct{ method, path, body string }{
+		{"GET", "/panel/api/admins", ""},
+		{"POST", "/panel/api/admins", "username=evil&password=password123"},
+		{"POST", fmt.Sprintf("/panel/api/admins/%d/edit", two.Id), "username=evil"},
+		{"POST", fmt.Sprintf("/panel/api/admins/%d/delete", two.Id), "mode=account"},
+		{"GET", "/panel/settings", ""},
+		{"GET", "/panel/setting/clientPresets", ""},
+		{"POST", "/panel/setting/clientPresets", `{"presets":[]}`},
+		{"POST", fmt.Sprintf("/panel/api/admins/%d/reset", two.Id), ""},
+		{"GET", fmt.Sprintf("/panel/api/inbounds/get/%d", in2.Id), ""},
+		{"POST", fmt.Sprintf("/panel/api/inbounds/del/%d", in2.Id), ""},
+		{"POST", fmt.Sprintf("/panel/api/inbounds/update/%d", in1.Id), fmt.Sprintf("id=%d", in2.Id)},
+		{"POST", "/panel/api/inbounds/updateClient/shared", fmt.Sprintf("id=%d", in2.Id)},
+		{"POST", fmt.Sprintf("/panel/api/inbounds/%d/resetClientTraffic/two@example", in1.Id), ""},
+		{"POST", "/panel/api/inbounds/clearClientIps/two@example", ""},
+		{"POST", "/panel/api/inbounds/resetAllClientTraffics/-1", ""},
+		{"POST", "/panel/api/inbounds/delDepletedClients/-1", ""},
+		{"POST", "/panel/api/inbounds/resetAllTraffics", ""},
+		{"POST", "/panel/setting/all", ""},
+		{"POST", "/panel/setting/update", ""},
+		{"POST", "/panel/xray/", ""},
+		{"GET", "/panel/api/server/status", ""},
+		{"GET", "/ws", ""},
+	} {
+		w := request(tc.method, tc.path, tc.body, oneCookie)
+		if w.Code != http.StatusForbidden {
+			t.Errorf("%s %s returned %d: %s", tc.method, tc.path, w.Code, w.Body.String())
+		}
+	}
+	for _, path := range []string{"/panel/api/inbounds/list", "/panel/api/inbounds/getClientTrafficsById/shared"} {
+		w := request("GET", path, "", oneCookie)
+		if w.Code != 200 || strings.Contains(w.Body.String(), "two@example") || !strings.Contains(w.Body.String(), "one@example") {
+			t.Errorf("unscoped response %s: %s", path, w.Body.String())
+		}
+	}
+	wJSON := httptest.NewRecorder()
+	jsonRequest := httptest.NewRequest("POST", fmt.Sprintf("/panel/api/inbounds/update/%d", in1.Id), strings.NewReader(fmt.Sprintf(`{"id":%d}`, in2.Id)))
+	jsonRequest.Header.Set("Content-Type", "application/json")
+	jsonRequest.AddCookie(oneCookie)
+	r.ServeHTTP(wJSON, jsonRequest)
+	if wJSON.Code != http.StatusForbidden {
+		t.Fatal("JSON inbound ID bypassed ownership")
+	}
+	if w := request("GET", "/panel/api/admins", "", nil); w.Code != http.StatusNotFound {
+		t.Fatal("unauthenticated admin access")
+	}
+	if w := request("GET", "/panel/api/server/getNewUUID", "", oneCookie); w.Code != http.StatusOK {
+		t.Fatal("reseller cannot generate client IDs")
+	}
+	w := request("GET", "/panel/api/inbounds/list", "", rootCookie)
+	if !strings.Contains(w.Body.String(), "two@example") || !strings.Contains(w.Body.String(), `"ownerName":"two"`) {
+		t.Fatal("superuser cannot see owners: ", w.Body.String())
+	}
+	w = request("GET", "/panel/api/admins", "", rootCookie)
+	if strings.Contains(w.Body.String(), "password") || strings.Contains(w.Body.String(), hash) {
+		t.Fatal("admin response exposes password")
+	}
+	if !strings.Contains(w.Body.String(), `"currentClients":1`) {
+		t.Fatal("missing current client count: ", w.Body.String())
+	}
+	w = request("POST", "/panel/api/admins", "username=newadmin&password=password123", rootCookie)
+	if !strings.Contains(w.Body.String(), `"success":true`) {
+		t.Fatal(w.Body.String())
+	}
+	var created model.User
+	check(db.Where("username = ?", "newadmin").First(&created).Error)
+	if created.IsSuperuser || !crypto.CheckPasswordHash(created.Password, "password123") {
+		t.Fatal("unsafe admin creation")
+	}
+	w = request("POST", "/panel/api/admins", "username=ONE&password=password123", rootCookie)
+	if strings.Contains(w.Body.String(), `"success":true`) {
+		t.Fatal("duplicate username accepted")
+	}
+	check(db.Model(&one).Update("period_bytes", 900).Error)
+	w = request("POST", fmt.Sprintf("/panel/api/admins/%d/reset", one.Id), "", rootCookie)
+	check(db.First(&one, one.Id).Error)
+	if one.PeriodBytes != 0 || one.PeriodClients != 0 {
+		t.Fatal("period counters were not reset")
+	}
+	var count int64
+	check(db.Model(&xray.ClientTraffic{}).Count(&count).Error)
+	if count != 2 {
+		t.Fatal("period reset removed existing clients")
+	}
+	w = request("POST", fmt.Sprintf("/panel/api/admins/%d/password", one.Id), url.Values{"password": {"newpassword123"}}.Encode(), rootCookie)
+	if !strings.Contains(w.Body.String(), `"success":true`) {
+		t.Fatal(w.Body.String())
+	}
+	if w := request("GET", "/panel/api/me", "", oneCookie); w.Code != 404 {
+		t.Fatal("old session survived password change")
+	}
+	u, err := (&service.UserService{}).CheckUser("one", "newpassword123", "")
+	check(err)
+	if u.Id != one.Id {
+		t.Fatal("new credentials failed")
+	}
+	settings := &service.SettingService{}
+	check(settings.SetTwoFactorToken("JBSWY3DPEHPK3PXP"))
+	check(settings.SetTwoFactorEnable(true))
+	if _, err := (&service.UserService{}).CheckUser("one", "newpassword123", ""); err != nil {
+		t.Fatal("root 2FA blocked delegated admin: ", err)
+	}
+	if _, err := (&service.UserService{}).CheckUser(root.Username, "admin", ""); err == nil {
+		t.Fatal("superuser bypassed 2FA")
+	}
+	check(settings.SetTwoFactorEnable(false))
+	// Resetting one's own password should keep that active session valid.
+	w = request("POST", fmt.Sprintf("/panel/api/admins/%d/password", root.Id), "password=rootpassword123", rootCookie)
+	if !strings.Contains(w.Body.String(), `"success":true`) {
+		t.Fatal(w.Body.String())
+	}
+	for _, cookie := range w.Result().Cookies() {
+		if cookie.Name == "test" {
+			rootCookie = cookie
+		}
+	}
+	w = request("GET", "/panel/api/me", "", rootCookie)
+	var result struct {
+		Success bool       `json:"success"`
+		Obj     model.User `json:"obj"`
+	}
+	check(json.Unmarshal(w.Body.Bytes(), &result))
+	if !result.Success || result.Obj.Id != root.Id {
+		t.Fatal("self password change invalidated active session: ", w.Body.String())
+	}
+	// A supplied database ID or owner must never let creation overwrite another
+	// owner's inbound. A newly created client is billed to the logged-in admin.
+	oneCookie = login(one.Id)
+	body := url.Values{
+		"id": {fmt.Sprint(in2.Id)}, "UserId": {fmt.Sprint(two.Id)},
+		"port": {"12345"}, "protocol": {"vless"}, "enable": {"false"},
+		"settings": {`{"clients":[{"id":"new-client","email":"new@example","enable":true}]}`},
+	}.Encode()
+	w = request("POST", "/panel/api/inbounds/add", body, oneCookie)
+	if !strings.Contains(w.Body.String(), `"success":true`) {
+		t.Fatal("own inbound creation failed: ", w.Body.String())
+	}
+	var added model.Inbound
+	check(db.Where("port = ?", 12345).First(&added).Error)
+	if added.Id == in2.Id || added.UserId != one.Id {
+		t.Fatal("creation changed foreign ownership")
+	}
+	check(db.First(&one, one.Id).Error)
+	if one.PeriodClients != 1 || one.PeriodBytes != 0 {
+		t.Fatal("new client not billed to creator")
+	}
+
+	wizardForm := url.Values{
+		"username": {"wizard-admin"}, "password": {"wizard-password"},
+		"botToken": {"123456:test_token_for_admin_bot_12345"}, "telegramId": {"54321"},
+		"inboundIds": {fmt.Sprint(added.Id)}, "clientPolicy": {"defaults"},
+		"defaultGB": {"7"}, "defaultDays": {"14"},
+	}.Encode()
+	w = request("POST", "/panel/api/admins", wizardForm, rootCookie)
+	if !strings.Contains(w.Body.String(), `"success":true`) {
+		t.Fatal(w.Body.String())
+	}
+	var wizardAdmin model.User
+	check(db.Where("username = ?", "wizard-admin").First(&wizardAdmin).Error)
+	if wizardAdmin.AdminTelegramID != 54321 || wizardAdmin.AdminBotToken == "" ||
+		wizardAdmin.DefaultClientGB != 7 || wizardAdmin.DefaultClientDays != 14 {
+		t.Fatal("wizard settings were not persisted")
+	}
+	wizardCookie := login(wizardAdmin.Id)
+	w = request("GET", "/panel/api/inbounds/list", "", wizardCookie)
+	if !strings.Contains(w.Body.String(), "new@example") || strings.Contains(w.Body.String(), "two@example") {
+		t.Fatal("unexpected inbound access: ", w.Body.String())
+	}
+	for _, path := range []string{
+		fmt.Sprintf("/panel/api/inbounds/del/%d", added.Id),
+		"/panel/api/inbounds/add",
+	} {
+		if w := request("POST", path, "", wizardCookie); w.Code != http.StatusForbidden {
+			t.Fatal("managed admin can modify inbound configuration: ", path)
+		}
+	}
+	addClient := url.Values{
+		"id":       {fmt.Sprint(added.Id)},
+		"settings": {`{"clients":[{"id":"wizard-client","email":"wizard@example","totalGB":1,"expiryTime":0,"reset":99,"enable":true}]}`},
+	}.Encode()
+	before := time.Now().AddDate(0, 0, 14).UnixMilli()
+	w = request("POST", "/panel/api/inbounds/addClient", addClient, wizardCookie)
+	if !strings.Contains(w.Body.String(), `"success":true`) {
+		t.Fatal(w.Body.String())
+	}
+	_, client, err := (&service.InboundService{}).GetClientByEmail("wizard@example")
+	check(err)
+	if client == nil || client.TotalGB != 7<<30 || client.ExpiryTime < before || client.Reset != 0 {
+		t.Fatalf("fixed limits were not enforced: %+v", client)
+	}
+	w = request("POST", "/panel/api/inbounds/updateClient/wizard-client", addClient, wizardCookie)
+	if !strings.Contains(w.Body.String(), `"success":true`) {
+		t.Fatal(w.Body.String())
+	}
+	_, updatedClient, err := (&service.InboundService{}).GetClientByEmail("wizard@example")
+	check(err)
+	if updatedClient == nil || updatedClient.TotalGB != client.TotalGB || updatedClient.ExpiryTime != client.ExpiryTime {
+		t.Fatalf("editing a client changed the fixed limits: %+v", updatedClient)
+	}
+	t.Run("WireGuard peer creation on assigned inbound", func(t *testing.T) {
+		inbound := model.Inbound{UserId: root.Id, Protocol: model.WireGuard, Tag: "assigned-wg", Settings: `{"peers":[]}`}
+		check(db.Create(&inbound).Error)
+		t.Cleanup(func() {
+			check(db.Delete(&inbound).Error)
+			check(db.Model(&wizardAdmin).Update("allowed_inbound_ids", fmt.Sprintf("[%d]", added.Id)).Error)
+		})
+		check(db.Model(&wizardAdmin).Update("allowed_inbound_ids", fmt.Sprintf("[%d,%d]", added.Id, inbound.Id)).Error)
+		path := fmt.Sprintf("/panel/api/inbounds/%d/wireguardPeers", inbound.Id)
+		peer := service.WireGuardPeer{
+			PublicKey:  base64.StdEncoding.EncodeToString(make([]byte, 32)),
+			AllowedIPs: []string{"10.0.0.2/32"},
+			Package:    &service.ClientPreset{VolumeGB: 999, Days: 999},
+		}
+		body, err := json.Marshal(gin.H{"original": inbound.Settings, "peers": []service.WireGuardPeer{peer}})
+		check(err)
+		if response := request("POST", path, string(body), oneCookie); response.Code != http.StatusForbidden {
+			t.Fatalf("unassigned administrator could edit WireGuard peers: %s", response.Body.String())
+		}
+		if response := request("POST", path, string(body), login(wizardAdmin.Id)); !strings.Contains(response.Body.String(), `"success":true`) {
+			t.Fatal(response.Body.String())
+		}
+		check(db.First(&inbound, inbound.Id).Error)
+		var saved struct {
+			Peers []service.WireGuardPeer
+		}
+		check(json.Unmarshal([]byte(inbound.Settings), &saved))
+		if len(saved.Peers) != 1 || saved.Peers[0].Package == nil ||
+			saved.Peers[0].Package.VolumeGB != 7 || saved.Peers[0].Package.Days != 14 {
+			t.Fatal("administrator's fixed WireGuard plan was not enforced")
+		}
+	})
+	w = request("GET", "/panel/api/admins", "", rootCookie)
+	if strings.Contains(w.Body.String(), wizardAdmin.AdminBotToken) {
+		t.Fatal("admin response exposes bot token")
+	}
+	wizardPath := fmt.Sprintf("/panel/api/admins/%d", wizardAdmin.Id)
+	inactive := xray.ClientTraffic{InboundId: added.Id, CreatorAdminID: wizardAdmin.Id, Email: "inactive@example", Total: 30 << 30}
+	check(db.Create(&inactive).Error)
+	online, err := adminOnlineCounts(db, []string{"wizard@example", "wizard@example", "inactive@example", "missing@example"})
+	check(err)
+	if len(online) != 1 || online[wizardAdmin.Id] != 1 {
+		t.Fatal("online clients were counted for the wrong administrator: ", online)
+	}
+	check(db.Model(&inactive).Update("all_time", 100).Error)
+	w = request("GET", wizardPath+"/info", "", rootCookie)
+	if !strings.Contains(w.Body.String(), `"active":1`) || !strings.Contains(w.Body.String(), `"inactive":1`) ||
+		!strings.Contains(w.Body.String(), `"bytes":32212254720`) {
+		t.Fatal("administrator quota or activity summary is incorrect: ", w.Body.String())
+	}
+	w = request("POST", wizardPath+"/reset", "", rootCookie)
+	if !strings.Contains(w.Body.String(), `"success":true`) {
+		t.Fatal(w.Body.String())
+	}
+	check(db.Model(&inactive).Update("all_time", 140).Error)
+	check(db.Delete(&inactive).Error)
+	w = request("GET", wizardPath+"/info", "", rootCookie)
+	if !strings.Contains(w.Body.String(), `"periodDeletedBytes":40`) || !strings.Contains(w.Body.String(), `"periodBytes":40`) {
+		t.Fatal("deleted usage includes traffic outside the period or is incorrectly attributed: ", w.Body.String())
+	}
+	w = request("POST", wizardPath+"/reset", "", rootCookie)
+	if !strings.Contains(w.Body.String(), `"success":true`) {
+		t.Fatal(w.Body.String())
+	}
+	w = request("GET", wizardPath+"/info", "", rootCookie)
+	if !strings.Contains(w.Body.String(), `"periodDeletedBytes":0`) {
+		t.Fatal("deleted usage survived period reset: ", w.Body.String())
+	}
+	w = request("GET", wizardPath, "", rootCookie)
+	if !strings.Contains(w.Body.String(), `"telegramId":"54321"`) || strings.Contains(w.Body.String(), wizardAdmin.AdminBotToken) {
+		t.Fatal("edit data is incomplete or exposes the bot token")
+	}
+	editForm := url.Values{
+		"username": {"renamed-admin"}, "telegramId": {"98765"},
+		"inboundIds": {fmt.Sprint(in2.Id)}, "clientPolicy": {"custom"},
+	}
+	w = request("POST", wizardPath+"/edit", editForm.Encode(), rootCookie)
+	if !strings.Contains(w.Body.String(), `"success":true`) {
+		t.Fatal(w.Body.String())
+	}
+	var edited model.User
+	check(db.First(&edited, wizardAdmin.Id).Error)
+	if edited.Username != "renamed-admin" || edited.AdminTelegramID != 98765 ||
+		edited.AdminBotToken != wizardAdmin.AdminBotToken || edited.Password != wizardAdmin.Password ||
+		edited.ClientPolicy != "custom" || len(edited.AllowedInboundIDs) != 1 || edited.AllowedInboundIDs[0] != in2.Id {
+		t.Fatal("administrator settings were not updated correctly")
+	}
+	editForm.Set("removeBot", "true")
+	w = request("POST", wizardPath+"/edit", editForm.Encode(), rootCookie)
+	if !strings.Contains(w.Body.String(), `"success":true`) {
+		t.Fatal(w.Body.String())
+	}
+	check(db.First(&edited, wizardAdmin.Id).Error)
+	if edited.AdminBotToken != "" || edited.AdminTelegramID != 0 {
+		t.Fatal("administrator bot was not disconnected")
+	}
+	wizardAdmin.Username = edited.Username
+	w = request("POST", fmt.Sprintf("/panel/api/admins/%d/delete", root.Id), "mode=purge", rootCookie)
+	if strings.Contains(w.Body.String(), `"success":true`) {
+		t.Fatal("super administrator was deletable")
+	}
+	w = request("POST", fmt.Sprintf("/panel/api/admins/%d/delete", wizardAdmin.Id), "mode=account", rootCookie)
+	if !strings.Contains(w.Body.String(), `"success":true`) {
+		t.Fatal(w.Body.String())
+	}
+	if w := request("GET", "/panel/api/me", "", wizardCookie); w.Code != http.StatusNotFound {
+		t.Fatal("deleted administrator session remained active")
+	}
+	w = request("GET", "/panel/api/admins", "", rootCookie)
+	if strings.Contains(w.Body.String(), wizardAdmin.Username) {
+		t.Fatal("deleted administrator remains in the list")
+	}
+	check(db.Unscoped().First(&wizardAdmin, wizardAdmin.Id).Error)
+	if !wizardAdmin.DeletedAt.Valid || wizardAdmin.AdminBotToken != "" {
+		t.Fatal("account history or credential revocation was not preserved correctly")
+	}
+	w = request("POST", fmt.Sprintf("/panel/api/admins/%d/delete", one.Id), "mode=purge", rootCookie)
+	if !strings.Contains(w.Body.String(), `"success":true`) {
+		t.Fatal(w.Body.String())
+	}
+	var purged int64
+	check(db.Unscoped().Model(&model.User{}).Where("id = ?", one.Id).Count(&purged).Error)
+	if purged != 0 {
+		t.Fatal("permanently deleted account remains in the database")
+	}
+	for _, email := range []string{"one@example", "new@example"} {
+		check(db.Model(&xray.ClientTraffic{}).Where("email = ?", email).Count(&purged).Error)
+		if purged != 0 {
+			t.Fatal("permanently deleted client traffic remains: ", email)
+		}
+	}
+	_, keptClient, err := (&service.InboundService{}).GetClientByEmail("wizard@example")
+	check(err)
+	if keptClient == nil {
+		t.Fatal("client of another administrator on a shared inbound was removed")
+	}
+	const presetsPath = "/panel/setting/clientPresets"
+	w = request("POST", presetsPath, `{"presets":[{"volumeGB":10,"days":30},{"volumeGB":5,"days":30}]}`, rootCookie)
+	if !strings.Contains(w.Body.String(), `"success":true`) {
+		t.Fatal(w.Body.String())
+	}
+	w = request("POST", presetsPath, `{"presets":[{"volumeGB":0,"days":30}]}`, rootCookie)
+	if strings.Contains(w.Body.String(), `"success":true`) {
+		t.Fatal("invalid preset was accepted")
+	}
+	w = request("POST", presetsPath, `{"presets":[{"volumeGB":40,"days":30},{"volumeGB":40,"days":30}]}`, rootCookie)
+	if strings.Contains(w.Body.String(), `"success":true`) {
+		t.Fatal("duplicate preset was accepted")
+	}
+	w = request("GET", presetsPath, "", rootCookie)
+	if !strings.Contains(w.Body.String(), `"obj":[{"volumeGB":5,"days":30},{"volumeGB":10,"days":30}]`) {
+		t.Fatal("presets were not preserved: ", w.Body.String())
+	}
+	w = request("POST", presetsPath, `{"presets":[]}`, rootCookie)
+	if !strings.Contains(w.Body.String(), `"success":true`) {
+		t.Fatal("could not remove presets: ", w.Body.String())
+	}
+}
