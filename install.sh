@@ -782,11 +782,63 @@ config_after_install() {
     ${xui_folder}/x-ui migrate
 }
 
+build_source_package() {
+    local source_dir go_version go_arch package_dir source_archive
+    source_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)" || return 1
+    case "$(arch)" in
+        amd64 | arm64) go_arch="$(arch)" ;;
+        *) echo "Source installation supports amd64 and arm64." >&2; return 1 ;;
+    esac
+
+    source_work_dir=$(mktemp -d) || return 1
+    trap 'rm -rf -- "$source_work_dir"' EXIT
+    package_dir="$source_work_dir/x-ui"
+    source_archive="$source_work_dir/src.tar.gz"
+    mkdir -p "$package_dir" "$source_work_dir/src" || return 1
+
+    if [[ -f "$source_dir/go.mod" && -f "$source_dir/DockerInit.sh" ]]; then
+        tar --exclude='./.git' --exclude='./build' --exclude='./db' --exclude='./cert' \
+            -czf "$source_archive" -C "$source_dir" . || return 1
+        tar -xzf "$source_archive" -C "$source_work_dir/src" || return 1
+    else
+        echo "Downloading source from pashaDeveloper/3x-ui-2.9.2..."
+        curl -fsSL "https://codeload.github.com/pashaDeveloper/3x-ui-2.9.2/tar.gz/refs/heads/main" \
+            -o "$source_archive" || return 1
+        tar -xzf "$source_archive" --strip-components=1 -C "$source_work_dir/src" || return 1
+    fi
+
+    go_version=$(awk '$1 == "go" {print $2; exit}' "$source_work_dir/src/go.mod") || return 1
+    [[ "$go_version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || return 1
+    apt-get install -y build-essential || return 1
+    curl -fsSL "https://go.dev/dl/go${go_version}.linux-${go_arch}.tar.gz" \
+        -o "$source_work_dir/go.tar.gz" || return 1
+    tar -xzf "$source_work_dir/go.tar.gz" -C "$source_work_dir" || return 1
+
+    (
+        export PATH="$source_work_dir/go/bin:$PATH"
+        export GOTOOLCHAIN=local
+        cd "$source_work_dir/src" || exit 1
+        CGO_ENABLED=1 CGO_CFLAGS="-D_LARGEFILE64_SOURCE" go build -ldflags "-w -s" -o "$package_dir/x-ui" main.go || exit 1
+        sh -e ./DockerInit.sh "$go_arch" || exit 1
+        mv build/bin "$package_dir/" || exit 1
+        cp x-ui.sh x-ui.service.debian "$package_dir/" || exit 1
+        tar -czf "$source_work_dir/x-ui.tar.gz" -C "$source_work_dir" x-ui
+    )
+}
+
 install_x-ui() {
-    cd ${xui_folder%/x-ui}/
+    local package_path="${xui_folder}-linux-$(arch).tar.gz"
+    if [[ "$1" == "--source" ]]; then
+        build_source_package || exit 1
+        package_path="$source_work_dir/x-ui.tar.gz"
+        tag_version="(local source)"
+    fi
+    cd "${xui_folder%/x-ui}/" || exit 1
     
     # Download resources
-    if [ $# == 0 ]; then
+    if [[ "$1" == "--source" ]]; then
+        install -m 755 "$source_work_dir/x-ui/x-ui.sh" /usr/bin/x-ui-temp || exit 1
+    elif [ $# == 0 ]; then
         tag_version=$(curl -Ls "https://api.github.com/repos/MHSanaei/3x-ui/releases/latest" | grep '"tag_name":' | sed -E 's/.*"([^"]+)".*/\1/')
         if [[ ! -n "$tag_version" ]]; then
             echo -e "${yellow}Trying to fetch version with IPv4...${plain}"
@@ -820,12 +872,13 @@ install_x-ui() {
             exit 1
         fi
     fi
-    curl -4fLRo /usr/bin/x-ui-temp https://raw.githubusercontent.com/MHSanaei/3x-ui/main/x-ui.sh
-    if [[ $? -ne 0 ]]; then
-        echo -e "${red}Failed to download x-ui.sh${plain}"
-        exit 1
+    if [[ "$1" != "--source" ]]; then
+        curl -4fLRo /usr/bin/x-ui-temp https://raw.githubusercontent.com/MHSanaei/3x-ui/main/x-ui.sh || {
+            echo -e "${red}Failed to download x-ui.sh${plain}"
+            exit 1
+        }
     fi
-    
+
     # Stop x-ui service and remove old resources
     if [[ -e ${xui_folder}/ ]]; then
         if [[ $release == "alpine" ]]; then
@@ -837,10 +890,10 @@ install_x-ui() {
     fi
     
     # Extract resources and set permissions
-    tar zxvf x-ui-linux-$(arch).tar.gz
-    rm x-ui-linux-$(arch).tar.gz -f
+    tar -xzf "$package_path" || exit 1
+    rm -f -- "$package_path"
     
-    cd x-ui
+    cd "$xui_folder" || exit 1
     chmod +x x-ui
     chmod +x x-ui.sh
     
@@ -855,7 +908,7 @@ install_x-ui() {
     mv -f /usr/bin/x-ui-temp /usr/bin/x-ui
     chmod +x /usr/bin/x-ui
     mkdir -p /var/log/x-ui
-    config_after_install
+    config_after_install || exit 1
 
     # Etckeeper compatibility
     if [ -d "/etc/.git" ]; then
@@ -950,9 +1003,8 @@ install_x-ui() {
             echo -e "${green}Setting up systemd unit...${plain}"
             chown root:root ${xui_service}/x-ui.service >/dev/null 2>&1
             chmod 644 ${xui_service}/x-ui.service >/dev/null 2>&1
-            systemctl daemon-reload
-            systemctl enable x-ui
-            systemctl start x-ui
+            systemctl daemon-reload || exit 1
+            systemctl enable --now x-ui || exit 1
         else
             echo -e "${red}Failed to install x-ui.service file${plain}"
             exit 1
@@ -982,5 +1034,9 @@ install_x-ui() {
 }
 
 echo -e "${green}Running...${plain}"
-install_base
-install_x-ui $1
+if [[ "$1" == "--source" && "$release" != ubuntu && "$release" != debian ]]; then
+    echo "Source installation supports Ubuntu and Debian." >&2
+    exit 1
+fi
+install_base || exit 1
+install_x-ui "$@"
