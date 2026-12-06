@@ -8,25 +8,6 @@
   <a-layout id="content-layout">
     <a-layout-content>
       {{template "component/panelUpdate" .}}
-      <div class="inbounds-search">
-        <a-input v-if="!enableFilter" v-model="searchKey" size="large" allow-clear
-          placeholder='{{ i18n "search" }}' aria-label='{{ i18n "search" }}'
-          style="flex: 1; min-width: 0" :autofocus="!isMobile">
-          <a-icon slot="prefix" type="search"></a-icon>
-        </a-input>
-        <a-radio-group v-else v-model="filterBy" @change="filterInbounds" button-style="solid"
-          :size="isMobile ? 'small' : ''" style="flex: 1; min-width: 0">
-          <a-radio-button value>{{ i18n "none" }}</a-radio-button>
-          <a-radio-button value="deactive">{{ i18n "disabled" }}</a-radio-button>
-          <a-radio-button value="depleted">{{ i18n "depleted" }}</a-radio-button>
-          <a-radio-button value="expiring">{{ i18n "depletingSoon" }}</a-radio-button>
-          <a-radio-button value="online">{{ i18n "online" }}</a-radio-button>
-        </a-radio-group>
-        <a-switch v-model="enableFilter" @change="toggleFilter" style="flex: none">
-          <a-icon slot="checkedChildren" type="search"></a-icon>
-          <a-icon slot="unCheckedChildren" type="filter"></a-icon>
-        </a-switch>
-      </div>
       <a-card v-if="myAccount" size="small" style="margin-bottom:12px">
         <a-space wrap>
           <strong>[[ myAccount.username ]]</strong>
@@ -236,6 +217,25 @@
                     </a-popover>
                   </a-button-group>
                 </template>
+                <div class="inbounds-search">
+                  <a-input v-if="!enableFilter" v-model="searchKey" size="large" allow-clear
+                    placeholder='{{ i18n "search" }}' aria-label='{{ i18n "search" }}'
+                    style="flex: 1; min-width: 0" :autofocus="!isMobile">
+                    <a-icon slot="prefix" type="search"></a-icon>
+                  </a-input>
+                  <a-radio-group v-else v-model="filterBy" @change="filterInbounds" button-style="solid"
+                    :size="isMobile ? 'small' : ''" style="flex: 1; min-width: 0">
+                    <a-radio-button value>{{ i18n "none" }}</a-radio-button>
+                    <a-radio-button value="deactive">{{ i18n "disabled" }}</a-radio-button>
+                    <a-radio-button value="depleted">{{ i18n "depleted" }}</a-radio-button>
+                    <a-radio-button value="expiring">{{ i18n "depletingSoon" }}</a-radio-button>
+                    <a-radio-button value="online">{{ i18n "online" }}</a-radio-button>
+                  </a-radio-group>
+                  <a-switch v-model="enableFilter" @change="toggleFilter" style="flex: none">
+                    <a-icon slot="checkedChildren" type="search"></a-icon>
+                    <a-icon slot="unCheckedChildren" type="filter"></a-icon>
+                  </a-switch>
+                </div>
                 <a-space direction="vertical">
                   <a-table :columns="isMobile ? mobileColumns : columns"
                     :row-key="dbInbound => dbInbound.id"
