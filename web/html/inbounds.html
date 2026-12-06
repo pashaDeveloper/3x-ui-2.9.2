@@ -8,7 +8,7 @@
   <a-layout id="content-layout">
     <a-layout-content>
       {{template "component/panelUpdate" .}}
-      <div style="display: flex; align-items: center; gap: 12px; margin-bottom: 12px">
+      <div class="inbounds-search">
         <a-input v-if="!enableFilter" v-model="searchKey" size="large" allow-clear
           placeholder='{{ i18n "search" }}' aria-label='{{ i18n "search" }}'
           style="flex: 1; min-width: 0" :autofocus="!isMobile">
@@ -2504,6 +2504,13 @@
   });
 </script>
 <style>
+  .inbounds-search {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    margin-bottom: 12px;
+  }
+
   .wireguard-option {
     direction: ltr;
     text-align: left;
@@ -2521,6 +2528,10 @@
     z-index: 99999 !important;
   }
   @media (max-width: 768px) {
+    .inbounds-search {
+      margin: 12px;
+    }
+
     #content-layout > .ant-layout-content > .ant-spin-nested-loading > div > .ant-spin {
       left: 50vw !important;
     }
