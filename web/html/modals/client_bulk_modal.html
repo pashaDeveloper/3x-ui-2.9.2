@@ -7,7 +7,6 @@
     :class="themeSwitcher.currentTheme">
     <a-form :colon="false" :label-col="{ md: {span:8} }"
         :wrapper-col="{ md: {span:14} }">
-        {{ if not .fixed_client_limits }}
         <a-form-item v-if="clientsBulkModal.visible && clientPresets.length" label='{{ i18n "clientPresets.title" }}'>
             <a-select :key="clientsBulkModal.openCount" :default-value="defaultPresetKey" @change="selectClientPreset">
                 <a-select-option v-for="preset in clientPresets" :key="presetKey(preset)" :value="presetKey(preset)">
@@ -15,7 +14,7 @@
                 </a-select-option>
             </a-select>
         </a-form-item>
-        {{ end }}
+        {{ if .preset_client_limits }}<a-alert v-if="!clientPresets.length" type="warning" show-icon message='{{ i18n "admins.noClientPresets" }}'></a-alert>{{ end }}
         <a-form-item label='{{ i18n "pages.client.method" }}'>
             <a-select v-model="clientsBulkModal.emailMethod" buttonStyle="solid"
                 :dropdown-class-name="themeSwitcher.currentTheme">
@@ -120,18 +119,18 @@
                 </a-tooltip>
             </template>
             <a-input-number v-model.number="clientsBulkModal.totalGB"
-                {{ if .fixed_client_limits }}disabled{{ end }}
+                {{ if .preset_client_limits }}disabled{{ end }}
                 :min="0"></a-input-number>
         </a-form-item>
         <a-form-item label='{{ i18n "pages.client.delayedStart" }}'>
             <a-switch v-model="clientsBulkModal.delayedStart"
-                {{ if .fixed_client_limits }}disabled{{ end }}
+                {{ if .preset_client_limits }}disabled{{ end }}
                 @click="clientsBulkModal.expiryTime=0"></a-switch>
         </a-form-item>
         <a-form-item label='{{ i18n "pages.client.expireDays" }}'
             v-if="clientsBulkModal.delayedStart">
             <a-input-number v-model.number="delayedExpireDays"
-                {{ if .fixed_client_limits }}disabled{{ end }}
+                {{ if .preset_client_limits }}disabled{{ end }}
                 :min="0"></a-input-number>
         </a-form-item>
         <a-form-item v-else>
@@ -149,10 +148,10 @@
                 :show-time="{ format: 'HH:mm:ss' }"
                 format="YYYY-MM-DD HH:mm:ss"
                 :dropdown-class-name="themeSwitcher.currentTheme"
-                {{ if .fixed_client_limits }}disabled{{ end }}
+                {{ if .preset_client_limits }}disabled{{ end }}
                 v-model="clientsBulkModal.expiryTime"></a-date-picker>
             <a-persian-datepicker v-else
-                {{ if .fixed_client_limits }}disabled{{ end }}
+                {{ if .preset_client_limits }}disabled{{ end }}
                 placeholder='{{ i18n "pages.settings.datepickerPlaceholder" }}'
                 value="clientsBulkModal.expiryTime"
                 v-model="clientsBulkModal.expiryTime">
@@ -169,7 +168,7 @@
                 </a-tooltip>
             </template>
             <a-input-number v-model.number="clientsBulkModal.reset"
-                {{ if .fixed_client_limits }}disabled{{ end }}
+                {{ if .preset_client_limits }}disabled{{ end }}
                 :min="0"></a-input-number>
         </a-form-item>
     </a-form>
@@ -179,6 +178,7 @@
     const clientsBulkModal = {
         visible: false,
         openCount: 0,
+        {{ if .preset_client_limits }}selectedPreset: null,{{ end }}
         confirmLoading: false,
         title: '',
         okText: '',
@@ -238,6 +238,7 @@
             confirm = (inbound, dbInbound) => { }
         }) {
             this.openCount++;
+            {{ if .preset_client_limits }}this.selectedPreset = null;{{ end }}
             this.visible = true;
             this.title = title;
             this.okText = okText;
@@ -284,7 +285,7 @@
         computed: {
             clientPresets() { return app.clientPresets; },
             defaultClientPreset() {
-                return {{ if .fixed_client_limits }}{ volumeGB: {{ .default_client_gb }}, days: {{ .default_client_days }} }{{ else }}this.clientPresets.find(preset => preset.default){{ end }};
+                return this.clientPresets.find(preset => preset.default){{ if .preset_client_limits }} || this.clientPresets[0]{{ end }};
             },
             defaultPresetKey() {
                 return this.defaultClientPreset ? this.presetKey(this.defaultClientPreset) : undefined;
@@ -299,6 +300,7 @@
             },
             applyClientPreset(preset) {
                 if (!preset) return;
+                {{ if .preset_client_limits }}clientsBulkModal.selectedPreset = preset;{{ end }}
                 this.clientsBulkModal.delayedStart = false;
                 this.clientsBulkModal.totalGB = preset.volumeGB;
                 this.clientsBulkModal.expiryTime = moment().add(preset.days, 'days');

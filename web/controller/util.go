@@ -83,12 +83,7 @@ func html(c *gin.Context, name string, title string, data gin.H) {
 	user := session.GetLoginUser(c)
 	data["is_superuser"] = user != nil && user.IsSuperuser
 	data["managed_clients_only"] = user != nil && !user.IsSuperuser && user.ClientPolicy != ""
-	data["fixed_client_limits"] = user != nil && user.HasFixedClientLimits()
-	if user != nil && user.HasFixedClientLimits() {
-		data["default_client_gb"] = user.DefaultClientGB
-		data["default_client_days"] = user.DefaultClientDays
-		data["fixed_client_limits_configured"] = user.ClientDefaultsConfigured()
-	}
+	data["preset_client_limits"] = user != nil && user.UsesClientPresets()
 	host := c.GetHeader("X-Forwarded-Host")
 	if host == "" {
 		host = c.GetHeader("X-Real-IP")

@@ -247,7 +247,6 @@ func TestDelegatedAdminsAreIsolated(t *testing.T) {
 		"username": {"wizard-admin"}, "password": {"wizard-password"},
 		"botToken": {"123456:test_token_for_admin_bot_12345"}, "telegramId": {"54321"},
 		"inboundIds": {fmt.Sprint(added.Id)}, "clientPolicy": {"defaults"},
-		"defaultGB": {"7"}, "defaultDays": {"14"},
 	}.Encode()
 	w = request("POST", "/panel/api/admins", wizardForm, rootCookie)
 	if !strings.Contains(w.Body.String(), `"success":true`) {
@@ -255,14 +254,17 @@ func TestDelegatedAdminsAreIsolated(t *testing.T) {
 	}
 	var wizardAdmin model.User
 	check(db.Where("username = ?", "wizard-admin").First(&wizardAdmin).Error)
-	if wizardAdmin.AdminTelegramID != 54321 || wizardAdmin.AdminBotToken == "" ||
-		wizardAdmin.DefaultClientGB != 7 || wizardAdmin.DefaultClientDays != 14 {
+	if wizardAdmin.AdminTelegramID != 54321 || wizardAdmin.AdminBotToken == "" || !wizardAdmin.UsesClientPresets() {
 		t.Fatal("wizard settings were not persisted")
 	}
 	wizardCookie := login(wizardAdmin.Id)
-	w = request("POST", "/panel/api/admins", "username=missing-defaults&password=password123&clientPolicy=defaults", rootCookie)
-	if !strings.Contains(w.Body.String(), "Fixed client limits require") {
-		t.Fatal("administrator was saved with incomplete fixed limits: ", w.Body.String())
+	check((&service.SettingService{}).SaveClientPresets([]service.ClientPreset{
+		{VolumeGB: 7, Days: 14, Default: true},
+		{VolumeGB: 30, Days: 30},
+	}))
+	w = request("GET", "/panel/api/clientPresets", "", wizardCookie)
+	if !strings.Contains(w.Body.String(), `"volumeGB":30,"days":30`) {
+		t.Fatal("package-only admin could not load configured packages: ", w.Body.String())
 	}
 	w = request("GET", "/panel/api/inbounds/list", "", wizardCookie)
 	if !strings.Contains(w.Body.String(), fmt.Sprintf(`"id":%d`, added.Id)) ||
@@ -278,20 +280,18 @@ func TestDelegatedAdminsAreIsolated(t *testing.T) {
 		}
 	}
 	addClient := url.Values{
-		"id":       {fmt.Sprint(added.Id)},
+		"id": {fmt.Sprint(added.Id)}, "packageGB": {"30"}, "packageDays": {"30"},
 		"settings": {`{"clients":[{"id":"wizard-client","email":"wizard@example","totalGB":1,"expiryTime":0,"reset":99,"enable":true}]}`},
 	}.Encode()
-	before := time.Now().AddDate(0, 0, 14).UnixMilli()
-	check(db.Model(&wizardAdmin).Updates(map[string]any{"default_client_gb": 0, "default_client_days": 0}).Error)
-	w = request("POST", "/panel/api/inbounds/addClient", addClient, wizardCookie)
-	if !strings.Contains(w.Body.String(), service.ErrClientDefaultsMissing.Error()) {
-		t.Fatal("legacy fixed policy allowed arbitrary client limits: ", w.Body.String())
+	before := time.Now().Add(30 * 24 * time.Hour).UnixMilli()
+	w = request("POST", "/panel/api/inbounds/addClient", strings.Replace(addClient, "packageDays=30", "packageDays=14", 1), wizardCookie)
+	if !strings.Contains(w.Body.String(), service.ErrClientPresetRequired.Error()) {
+		t.Fatal("package-only policy allowed an unconfigured quota/validity pair: ", w.Body.String())
 	}
 	w = request("POST", "/panel/api/inbounds/sharedClient", fmt.Sprintf(`{"name":"unconfigured","volumeGB":50,"days":90,"inboundIds":[%d]}`, added.Id), wizardCookie)
-	if !strings.Contains(w.Body.String(), service.ErrClientDefaultsMissing.Error()) {
-		t.Fatal("legacy fixed policy allowed arbitrary shared client limits: ", w.Body.String())
+	if !strings.Contains(w.Body.String(), service.ErrClientPresetRequired.Error()) {
+		t.Fatal("package-only policy allowed arbitrary shared client limits: ", w.Body.String())
 	}
-	check(db.Model(&wizardAdmin).Updates(map[string]any{"default_client_gb": 7, "default_client_days": 14}).Error)
 	w = request("POST", "/panel/api/inbounds/addClient", addClient, wizardCookie)
 	if !strings.Contains(w.Body.String(), `"success":true`) {
 		t.Fatal(w.Body.String())
@@ -324,8 +324,8 @@ func TestDelegatedAdminsAreIsolated(t *testing.T) {
 	}
 	_, client, err := (&service.InboundService{}).GetClientByEmail("wizard@example")
 	check(err)
-	if client == nil || client.TotalGB != 7<<30 || client.ExpiryTime < before || client.Reset != 0 {
-		t.Fatalf("fixed limits were not enforced: %+v", client)
+	if client == nil || client.TotalGB != 30<<30 || client.ExpiryTime < before || client.Reset != 0 {
+		t.Fatalf("selected package was not enforced: %+v", client)
 	}
 	w = request("POST", "/panel/api/inbounds/updateClient/wizard-client", addClient, wizardCookie)
 	if !strings.Contains(w.Body.String(), `"success":true`) {
@@ -355,6 +355,12 @@ func TestDelegatedAdminsAreIsolated(t *testing.T) {
 		if response := request("POST", path, string(body), oneCookie); response.Code != http.StatusForbidden {
 			t.Fatalf("unassigned administrator could edit WireGuard peers: %s", response.Body.String())
 		}
+		if response := request("POST", path, string(body), wizardCookie); !strings.Contains(response.Body.String(), service.ErrClientPresetRequired.Error()) {
+			t.Fatal("unconfigured WireGuard package was accepted: ", response.Body.String())
+		}
+		peer.Package = &service.ClientPreset{VolumeGB: 7, Days: 14}
+		body, err = json.Marshal(gin.H{"original": inbound.Settings, "peers": []service.WireGuardPeer{peer}})
+		check(err)
 		if response := request("POST", path, string(body), login(wizardAdmin.Id)); !strings.Contains(response.Body.String(), `"success":true`) {
 			t.Fatal(response.Body.String())
 		}
@@ -365,7 +371,7 @@ func TestDelegatedAdminsAreIsolated(t *testing.T) {
 		check(json.Unmarshal([]byte(inbound.Settings), &saved))
 		if len(saved.Peers) != 1 || saved.Peers[0].Package == nil ||
 			saved.Peers[0].Package.VolumeGB != 7 || saved.Peers[0].Package.Days != 14 {
-			t.Fatal("administrator's fixed WireGuard plan was not enforced")
+			t.Fatal("selected WireGuard package was not enforced")
 		}
 	})
 	w = request("GET", "/panel/api/admins", "", rootCookie)

@@ -191,7 +191,7 @@
         <a-icon type="question-circle"></a-icon>
       </a-tooltip>
     </template>
-    <a-input-number v-model.number="client._totalGB" :min="0" {{ if .fixed_client_limits }}disabled{{ end }}></a-input-number>
+    <a-input-number v-model.number="client._totalGB" :min="0" {{ if .preset_client_limits }}disabled{{ end }}></a-input-number>
   </a-form-item>
   <a-form-item v-if="isEdit && clientStats" label='{{ i18n "usage" }}'>
     <a-tag :color="ColorUtils.clientUsageColor(clientStats, app.trafficDiff)">
@@ -209,12 +209,12 @@
     </a-tooltip>
   </a-form-item>
   <a-form-item label='{{ i18n "pages.client.delayedStart" }}'>
-    <a-switch v-model="delayedStart" @click="client._expiryTime=0" {{ if .fixed_client_limits }}disabled{{ end }}></a-switch>
+    <a-switch v-model="delayedStart" @click="client._expiryTime=0" {{ if .preset_client_limits }}disabled{{ end }}></a-switch>
   </a-form-item>
   <a-form-item v-if="delayedStart" label='{{ i18n "pages.client.expireDays" }}'>
     <a-input-number
       v-model.number="delayedExpireDays"
-      {{ if .fixed_client_limits }}disabled{{ end }}
+      {{ if .preset_client_limits }}disabled{{ end }}
       :min="0"
     ></a-input-number>
   </a-form-item>
@@ -234,14 +234,14 @@
       format="YYYY-MM-DD HH:mm:ss"
       :dropdown-class-name="themeSwitcher.currentTheme"
       v-model="client._expiryTime"
-      {{ if .fixed_client_limits }}disabled{{ end }}
+      {{ if .preset_client_limits }}disabled{{ end }}
     ></a-date-picker>
     <a-persian-datepicker
       v-else
       placeholder='{{ i18n "pages.settings.datepickerPlaceholder" }}'
       value="client._expiryTime"
       v-model="client._expiryTime"
-      {{ if .fixed_client_limits }}disabled{{ end }}
+      {{ if .preset_client_limits }}disabled{{ end }}
     ></a-persian-datepicker>
     <a-tag color="red" v-if="isEdit && isExpiry">Expired</a-tag>
   </a-form-item>
@@ -253,7 +253,7 @@
         <a-icon type="question-circle"></a-icon>
       </a-tooltip>
     </template>
-    <a-input-number v-model.number="client.reset" :min="0" {{ if .fixed_client_limits }}disabled{{ end }}></a-input-number>
+    <a-input-number v-model.number="client.reset" :min="0" {{ if .preset_client_limits }}disabled{{ end }}></a-input-number>
   </a-form-item>
 </a-form>
 {{end}}

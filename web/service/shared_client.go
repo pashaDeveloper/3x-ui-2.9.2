@@ -28,8 +28,6 @@ type SharedClientRequest struct {
 	InboundIDs []int  `json:"inboundIds"`
 }
 
-var ErrClientDefaultsMissing = errors.New("Ask the super administrator to configure your fixed client volume and validity")
-
 type SharedClientLink struct {
 	InboundID int            `json:"inboundId"`
 	Protocol  model.Protocol `json:"protocol"`
@@ -115,11 +113,10 @@ func createSharedClient(userID int, request SharedClientRequest, supportsWireGua
 		if err := tx.First(&user, userID).Error; err != nil {
 			return err
 		}
-		if user.HasFixedClientLimits() {
-			if !user.ClientDefaultsConfigured() {
-				return ErrClientDefaultsMissing
+		if user.UsesClientPresets() {
+			if _, err := resolveClientPreset(tx, request.VolumeGB, request.Days); err != nil {
+				return err
 			}
-			request.VolumeGB, request.Days = user.DefaultClientGB, user.DefaultClientDays
 		}
 		if request.VolumeGB < 0 || request.VolumeGB > 1048576 || request.Days < 0 || request.Days > 3650 {
 			return errors.New("Invalid quota or validity")

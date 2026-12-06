@@ -10,7 +10,6 @@
             :style="{ marginBottom: '10px', display: 'block', textAlign: 'center' }">Account
             is (Expired|Traffic Ended) And Disabled</a-tag>
     </template>
-    {{ if not .fixed_client_limits }}
     <a-form-item v-if="clientModal.visible && !isEdit && clientPresets.length" label='{{ i18n "clientPresets.title" }}'>
         <a-select :key="clientModal.openCount" :default-value="defaultPresetKey" @change="selectClientPreset">
             <a-select-option v-for="preset in clientPresets" :key="presetKey(preset)" :value="presetKey(preset)">
@@ -18,7 +17,7 @@
             </a-select-option>
         </a-select>
     </a-form-item>
-    {{ end }}
+    {{ if .preset_client_limits }}<a-alert v-if="!isEdit && !clientPresets.length" type="warning" show-icon message='{{ i18n "admins.noClientPresets" }}'></a-alert>{{ end }}
     {{template "form/client" .}}
 </a-modal>
 <script>
@@ -26,6 +25,7 @@
     const clientModal = {
         visible: false,
         openCount: 0,
+        {{ if .preset_client_limits }}selectedPreset: null,{{ end }}
         confirmLoading: false,
         title: '',
         okText: '',
@@ -47,6 +47,7 @@
         },
         show({ title = '', okText = '{{ i18n "sure" }}', index = null, dbInbound = null, confirm = () => { }, isEdit = false }) {
             this.openCount++;
+            {{ if .preset_client_limits }}this.selectedPreset = null;{{ end }}
             this.visible = true;
             this.title = title;
             this.okText = okText;
@@ -101,7 +102,7 @@
         computed: {
             clientPresets() { return app.clientPresets; },
             defaultClientPreset() {
-                return {{ if .fixed_client_limits }}{ volumeGB: {{ .default_client_gb }}, days: {{ .default_client_days }} }{{ else }}this.clientPresets.find(preset => preset.default){{ end }};
+                return this.clientPresets.find(preset => preset.default){{ if .preset_client_limits }} || this.clientPresets[0]{{ end }};
             },
             defaultPresetKey() {
                 return this.defaultClientPreset ? this.presetKey(this.defaultClientPreset) : undefined;
@@ -155,6 +156,7 @@
             },
             applyClientPreset(preset) {
                 if (!preset || !this.client) return;
+                {{ if .preset_client_limits }}clientModal.selectedPreset = preset;{{ end }}
                 this.clientModal.delayedStart = false;
                 this.client._totalGB = preset.volumeGB;
                 this.client._expiryTime = moment().add(preset.days, 'days');

@@ -140,7 +140,10 @@ func adminBotCommand(admin model.User, text string) string {
 	switch text {
 	case adminBotAddLabel:
 		list := adminBotCommand(admin, "/inbounds")
-		return "شناسهٔ ورودی و نام مشتری را در یک پیام بفرستید. نمونه: 12 ali\nبرای لغو /cancel را بفرستید.\n\n" + list
+		if admin.UsesClientPresets() {
+			return "شناسهٔ ورودی، نام مشتری، حجم و مدت یکی از بسته‌های /plans را بفرستید. نمونه: 12 ali 30 30\nبرای لغو /cancel را بفرستید.\n\n" + list
+		}
+		return "شناسهٔ ورودی و نام مشتری را بفرستید. برای تعیین حجم و مدت، هر دو را وارد کنید. نمونه: 12 ali 30 30\nبرای لغو /cancel را بفرستید.\n\n" + list
 	case adminBotSupportLabel, "/support":
 		url, err := (&SettingService{}).GetSubSupportUrl()
 		if err != nil || strings.TrimSpace(url) == "" {
@@ -167,12 +170,45 @@ func adminBotCommand(admin model.User, text string) string {
 		return "یک گزینه از منو انتخاب کنید.\n\n/inbounds — list assigned inbounds\n/clients <inbound_id> [page]\n/status <email>\n/enable <email>\n/disable <email>"
 	case "/cancel":
 		return "عملیات لغو شد."
+	case "/plans":
+		presets, err := (&SettingService{}).GetClientPresets()
+		if err != nil || len(presets) == 0 {
+			return "بسته‌ای برای مشتریان تعریف نشده است."
+		}
+		var reply strings.Builder
+		reply.WriteString("بسته‌های مشتریان\n/add_client 12 ali 30 30\n\n")
+		for _, preset := range presets {
+			fmt.Fprintf(&reply, "%d GB · %d روز\n", preset.VolumeGB, preset.Days)
+			if reply.Len() >= 3500 {
+				break
+			}
+		}
+		return reply.String()
 	case "/add_client":
-		if len(args) != 3 {
-			return "روش وارد کردن: /add_client 12 ali"
+		if admin.UsesClientPresets() && len(args) != 5 {
+			return "برای نمایش بسته‌ها /plans را بفرستید. نمونهٔ ساخت مشتری با بستهٔ ۳۰ گیگ و ۳۰ روز: /add_client 12 ali 30 30"
+		}
+		if len(args) != 3 && len(args) != 5 {
+			return "روش وارد کردن: /add_client 12 ali [حجم مدت]"
 		}
 		id, _ := strconv.Atoi(args[1])
-		return adminBotCreateClient(admin, &inbounds, id, args[2])
+		var preset ClientPreset
+		if len(args) == 5 {
+			volume, volumeErr := strconv.ParseInt(args[3], 10, 64)
+			days, daysErr := strconv.Atoi(args[4])
+			if volumeErr != nil || daysErr != nil || volume < 0 || volume > 1048576 || days < 0 || days > 3650 {
+				return "حجم و مدت معتبر وارد کنید."
+			}
+			preset = ClientPreset{VolumeGB: volume, Days: days}
+			if admin.UsesClientPresets() {
+				var err error
+				preset, err = (&SettingService{}).ResolveClientPreset(volume, days)
+				if err != nil {
+					return "حجم و مدت را از بسته‌های /plans وارد کنید."
+				}
+			}
+		}
+		return adminBotCreateClient(admin, &inbounds, id, args[2], preset)
 	case "/inbounds":
 		list, err := inbounds.GetInbounds(admin.Id)
 		if err != nil || len(list) == 0 {
@@ -515,7 +551,7 @@ func adminBotOnlineClients(adminID int, service *InboundService) string {
 	return reply.String()
 }
 
-func adminBotCreateClient(admin model.User, service *InboundService, id int, email string) string {
+func adminBotCreateClient(admin model.User, service *InboundService, id int, email string, preset ClientPreset) string {
 	if id <= 0 || utf8.RuneCountInString(email) > 150 {
 		return "شناسهٔ ورودی یا نام مشتری معتبر نیست."
 	}
@@ -539,12 +575,9 @@ func adminBotCreateClient(admin model.User, service *InboundService, id int, ema
 	default:
 		return "افزودن مشتری برای پروتکل این ورودی از طریق ربات ممکن نیست."
 	}
-	if admin.HasFixedClientLimits() {
-		if !admin.ClientDefaultsConfigured() {
-			return "از مدیر اصلی بخواهید حجم و مدت اعتبار ثابت حساب شما را تنظیم کند."
-		}
-		client.TotalGB = admin.DefaultClientGB << 30
-		client.ExpiryTime = time.Now().AddDate(0, 0, admin.DefaultClientDays).UnixMilli()
+	client.TotalGB = preset.VolumeGB << 30
+	if preset.Days != 0 {
+		client.ExpiryTime = time.Now().Add(time.Duration(preset.Days) * 24 * time.Hour).UnixMilli()
 	}
 	settings, err := json.Marshal(map[string][]model.Client{"clients": {client}})
 	if err != nil {

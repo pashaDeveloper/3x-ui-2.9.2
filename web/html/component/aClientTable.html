@@ -65,7 +65,7 @@
           [[ clientDebt(record, client.email) ]]
         </a-button>
         <span class="client-email">[[ client.email ]]</span>
-        {{ if not .fixed_client_limits }}
+        {{ if not .preset_client_limits }}
         <a-tooltip v-if="canRenewClient(record, client.email)" title='{{ i18n "clientDebt.renew" }}'>
           <a-button type="link" size="small" icon="retweet" aria-label='{{ i18n "clientDebt.renew" }}'
             @click.stop="renewClient(record, client.email)"></a-button>

@@ -49,4 +49,14 @@ func TestAdminBotAssignedInboundShowsOnlyOwnClients(t *testing.T) {
 			t.Fatalf("%q unexpectedly returned %q", command, reply)
 		}
 	}
+	if err := (&SettingService{}).SaveClientPresets([]ClientPreset{{VolumeGB: 30, Days: 30}}); err != nil {
+		t.Fatal(err)
+	}
+	admin.ClientPolicy = "defaults"
+	if reply := adminBotCommand(admin, "/plans"); !strings.Contains(reply, "30 GB · 30") {
+		t.Fatal("package-only admin could not list the configured package")
+	}
+	if reply := adminBotCommand(admin, fmt.Sprintf("/add_client %d invalid 30 14", inbound.Id)); !strings.Contains(reply, "/plans") {
+		t.Fatal("bot did not reject an unconfigured package")
+	}
 }

@@ -145,8 +145,6 @@ func registerAdminRoutes(g *gin.RouterGroup) {
 			TelegramID   string `json:"telegramId" form:"telegramId"`
 			InboundIDs   []int  `json:"inboundIds" form:"inboundIds"`
 			ClientPolicy string `json:"clientPolicy" form:"clientPolicy"`
-			DefaultGB    int64  `json:"defaultGB" form:"defaultGB"`
-			DefaultDays  int    `json:"defaultDays" form:"defaultDays"`
 			RemoveBot    bool   `json:"removeBot" form:"removeBot"`
 		}
 		var id int
@@ -185,7 +183,7 @@ func registerAdminRoutes(g *gin.RouterGroup) {
 		u := model.User{
 			Username: form.Username, Password: hash, PeriodStartedAt: time.Now().UnixMilli(),
 			AdminBotToken: form.BotToken, AllowedInboundIDs: form.InboundIDs,
-			ClientPolicy: form.ClientPolicy, DefaultClientGB: form.DefaultGB, DefaultClientDays: form.DefaultDays,
+			ClientPolicy: form.ClientPolicy,
 		}
 		currentUser := session.GetLoginUser(c)
 		db := database.GetDB().Session(&gorm.Session{Logger: logger.Discard})
@@ -202,9 +200,6 @@ func registerAdminRoutes(g *gin.RouterGroup) {
 				if !form.RemoveBot && form.BotToken == "" {
 					u.AdminBotToken = old.AdminBotToken
 				}
-				if old.ClientPolicy == "defaults" && u.ClientPolicy == "defaults" && u.DefaultClientGB == 0 && u.DefaultClientDays == 0 {
-					u.DefaultClientGB, u.DefaultClientDays = old.DefaultClientGB, old.DefaultClientDays
-				}
 				if old.ClientPolicy == "" && u.ClientPolicy == "custom" {
 					u.ClientPolicy = ""
 				}
@@ -218,9 +213,6 @@ func registerAdminRoutes(g *gin.RouterGroup) {
 			}
 			if id != 0 && old.IsSuperuser {
 				return tx.Model(&u).Select("username", "password").Updates(&u).Error
-			}
-			if u.HasFixedClientLimits() && !u.ClientDefaultsConfigured() {
-				return errors.New("Fixed client limits require a valid volume and validity period")
 			}
 			if form.RemoveBot {
 				u.AdminBotToken = ""
@@ -257,7 +249,7 @@ func registerAdminRoutes(g *gin.RouterGroup) {
 			}
 			if id != 0 {
 				return tx.Model(&u).Select("username", "password", "admin_bot_token", "admin_telegram_id",
-					"allowed_inbound_ids", "client_policy", "default_client_gb", "default_client_days").Updates(&u).Error
+					"allowed_inbound_ids", "client_policy").Updates(&u).Error
 			}
 			if err := tx.Create(&u).Error; err != nil {
 				return errors.New("Unable to create the administrator")

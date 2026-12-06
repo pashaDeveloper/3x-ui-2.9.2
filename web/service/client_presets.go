@@ -21,8 +21,32 @@ type ClientPreset struct {
 	Default  bool  `json:"default,omitempty"`
 }
 
+var ErrClientPresetRequired = errors.New("Select a package configured by the super administrator")
+
+func (s *SettingService) ResolveClientPreset(volumeGB int64, days int) (ClientPreset, error) {
+	return resolveClientPreset(database.GetDB(), volumeGB, days)
+}
+
+func resolveClientPreset(db *gorm.DB, volumeGB int64, days int) (ClientPreset, error) {
+	presets, err := getClientPresets(db)
+	if err != nil {
+		return ClientPreset{}, err
+	}
+	for _, preset := range presets {
+		if preset.VolumeGB == volumeGB && preset.Days == days {
+			return preset, nil
+		}
+	}
+	return ClientPreset{}, ErrClientPresetRequired
+}
+
 func (s *SettingService) GetClientPresets() ([]ClientPreset, error) {
-	setting, err := s.getSetting(clientPresetsKey)
+	return getClientPresets(database.GetDB())
+}
+
+func getClientPresets(db *gorm.DB) ([]ClientPreset, error) {
+	var setting model.Setting
+	err := db.Where("key = ?", clientPresetsKey).First(&setting).Error
 	if database.IsNotFound(err) {
 		return []ClientPreset{}, nil
 	}

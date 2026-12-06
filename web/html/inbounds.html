@@ -909,7 +909,6 @@
           </a-select-option>
         </a-select>
       </a-form-item>
-      {{ if not .fixed_client_limits }}
       <a-form-item v-if="clientPresets.length" label='{{ i18n "clientPresets.title" }}'>
         <a-select :value="sharedClientPresetKey" :disabled="sharedClientSaving" @change="setSharedClientPlan">
           <a-select-option v-for="preset in clientPresets" :key="preset.volumeGB + ':' + preset.days">
@@ -918,23 +917,14 @@
         </a-select>
       </a-form-item>
       <a-form-item label='{{ i18n "clientPresets.volume" }}'>
-        <a-input-number v-model="sharedClientForm.volumeGB" :min="0" :max="1048576" :precision="0" :disabled="sharedClientSaving"></a-input-number>
+        <a-input-number v-model="sharedClientForm.volumeGB" :min="0" :max="1048576" :precision="0" :disabled="{{ if .preset_client_limits }}true{{ else }}sharedClientSaving{{ end }}"></a-input-number>
       </a-form-item>
       <a-form-item label='{{ i18n "clientPresets.days" }}'>
-        <a-input-number v-model="sharedClientForm.days" :min="0" :max="3650" :precision="0" :disabled="sharedClientSaving"></a-input-number>
+        <a-input-number v-model="sharedClientForm.days" :min="0" :max="3650" :precision="0" :disabled="{{ if .preset_client_limits }}true{{ else }}sharedClientSaving{{ end }}"></a-input-number>
       </a-form-item>
-      <p>{{ i18n "sharedClient.unlimited" }}</p>
-      {{ end }}
-      {{ if and .fixed_client_limits .fixed_client_limits_configured }}
-      <a-form-item label='{{ i18n "clientPresets.volume" }}'>
-        <a-input-number :value="sharedClientForm.volumeGB" disabled></a-input-number>
-      </a-form-item>
-      <a-form-item label='{{ i18n "clientPresets.days" }}'>
-        <a-input-number :value="sharedClientForm.days" disabled></a-input-number>
-      </a-form-item>
-      {{ else if .fixed_client_limits }}
-      <a-alert type="warning" show-icon message='{{ i18n "admins.fixedLimitsMissing" }}'></a-alert>
-      {{ end }}
+      {{ if .preset_client_limits }}
+      <a-alert v-if="!clientPresets.length" type="warning" show-icon message='{{ i18n "admins.noClientPresets" }}'></a-alert>
+      {{ else }}<p>{{ i18n "sharedClient.unlimited" }}</p>{{ end }}
     </a-form>
     <a-space v-else>
       <a :href="sharedClientURL" target="_blank" rel="noopener noreferrer">{{ i18n "subscription.title" }}</a>
@@ -956,8 +946,7 @@
       <a-form-item label='{{ i18n "pages.xray.wireguard.publicKey" }}'>
         <a-input :value="wireguardDraft.peer.publicKey" readonly></a-input>
       </a-form-item>
-      {{ if not .fixed_client_limits }}
-      <a-form-item v-if="clientPresets.length" label='{{ i18n "clientPresets.title" }}'>
+      <a-form-item v-if="clientPresets.length{{ if .preset_client_limits }} && wireguardDraft.index === null{{ end }}" label='{{ i18n "clientPresets.title" }}'>
         <a-select :value="wireguardDraft.volumeGB != null && wireguardDraft.days != null ? wireguardDraft.volumeGB + ':' + wireguardDraft.days : undefined"
             :disabled="wireguardSaving" @change="setWireguardPlan">
           <a-select-option v-for="preset in wireguardPlanOptions()" :key="preset.volumeGB + ':' + preset.days">
@@ -965,14 +954,13 @@
           </a-select-option>
         </a-select>
       </a-form-item>
-      {{ end }}
       <a-form-item label='{{ i18n "clientPresets.volume" }}'>
         <a-input-number v-model="wireguardDraft.volumeGB" :min="1" :max="1048576" :precision="0"
-            :disabled="{{ if .fixed_client_limits }}true{{ else }}wireguardSaving{{ end }}"></a-input-number>
+            :disabled="{{ if .preset_client_limits }}true{{ else }}wireguardSaving{{ end }}"></a-input-number>
       </a-form-item>
       <a-form-item label='{{ i18n "clientPresets.days" }}'>
         <a-input-number v-model="wireguardDraft.days" :min="1" :max="3650" :precision="0"
-            :disabled="{{ if .fixed_client_limits }}true{{ else }}wireguardSaving{{ end }}"></a-input-number>
+            :disabled="{{ if .preset_client_limits }}true{{ else }}wireguardSaving{{ end }}"></a-input-number>
       </a-form-item>
       <a-form-item label="Persistent keepalive (s)">
         <a-input-number v-model="wireguardDraft.peer.keepAlive" :min="0" :max="65535" :precision="0"
@@ -1170,7 +1158,7 @@
     methods: {
       async openSharedClient() {
         await this.loadClientPresets();
-        const preset = {{ if .fixed_client_limits }}{ volumeGB: {{ .default_client_gb }}, days: {{ .default_client_days }} }{{ else }}this.clientPresets.find(plan => plan.default){{ end }};
+        const preset = this.clientPresets.find(plan => plan.default){{ if .preset_client_limits }} || this.clientPresets[0]{{ end }};
         this.sharedClientInbounds = this.dbInbounds.filter(inbound => inbound.enable &&
           ['vmess', 'vless', 'trojan', 'shadowsocks', 'hysteria', 'wireguard'].includes(inbound.protocol));
         this.sharedClientForm = {
@@ -1281,7 +1269,7 @@
           ? `10.0.0.${octet}/32${enableIPv6 ? ', ' + ipv6Prefix + octet.toString(16) + '/128' : ''}`
           : '';
         const peer = new Inbound.WireguardSettings.Peer(null, null, '', [], 25, RandomUtil.randomClientName(), this.wireguardToken());
-        const preset = {{ if .fixed_client_limits }}{ volumeGB: {{ .default_client_gb }}, days: {{ .default_client_days }} }{{ else }}this.clientPresets.find(plan => plan.default){{ end }};
+        const preset = this.clientPresets.find(plan => plan.default){{ if .preset_client_limits }} || this.clientPresets[0]{{ end }};
         this.wireguardDraft = {
           index: null, peer, addresses, dns: [],
           volumeGB: preset?.volumeGB ?? null,
@@ -1845,6 +1833,10 @@
         const data = {
           id: dbInboundId,
           settings: '{"clients": [' + clients.toString() + ']}',
+          {{ if .preset_client_limits }}
+          packageGB: modal.selectedPreset?.volumeGB,
+          packageDays: modal.selectedPreset?.days,
+          {{ end }}
         };
         await this.submit(`/panel/api/inbounds/addClient`, data, modal);
       },

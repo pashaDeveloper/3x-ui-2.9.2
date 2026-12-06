@@ -83,7 +83,7 @@ func (a *InboundController) saveWireGuardPeers(c *gin.Context) {
 		jsonObj(c, nil, err)
 		return
 	}
-	if user := session.GetLoginUser(c); user.HasFixedClientLimits() {
+	if session.GetLoginUser(c).UsesClientPresets() {
 		var existing struct {
 			Peers []service.WireGuardPeer `json:"peers"`
 		}
@@ -95,15 +95,20 @@ func (a *InboundController) saveWireGuardPeers(c *gin.Context) {
 		for _, peer := range existing.Peers {
 			plans[peer.PublicKey] = peer.Package
 		}
-		defaultPlan := &service.ClientPreset{VolumeGB: user.DefaultClientGB, Days: int(user.DefaultClientDays)}
 		for i := range form.Peers {
 			plan, exists := plans[form.Peers[i].PublicKey]
 			if !exists {
-				if !user.ClientDefaultsConfigured() {
-					jsonObj(c, nil, service.ErrClientDefaultsMissing)
+				requested := form.Peers[i].Package
+				if requested == nil {
+					jsonObj(c, nil, service.ErrClientPresetRequired)
 					return
 				}
-				plan = defaultPlan
+				selected, err := (&service.SettingService{}).ResolveClientPreset(requested.VolumeGB, requested.Days)
+				if err != nil {
+					jsonObj(c, nil, err)
+					return
+				}
+				plan = &selected
 			}
 			form.Peers[i].Package = plan
 		}
@@ -315,20 +320,26 @@ func (a *InboundController) clearClientIps(c *gin.Context) {
 
 // addInboundClient adds a new client to an existing inbound.
 func (a *InboundController) addInboundClient(c *gin.Context) {
-	data := &model.Inbound{}
-	err := c.ShouldBind(data)
+	var form struct {
+		model.Inbound
+		PackageGB   int64 `json:"packageGB" form:"packageGB"`
+		PackageDays int   `json:"packageDays" form:"packageDays"`
+	}
+	err := c.ShouldBind(&form)
 	if err != nil {
 		jsonMsg(c, I18nWeb(c, "pages.inbounds.toasts.inboundUpdateSuccess"), err)
 		return
 	}
 
-	if user := session.GetLoginUser(c); user.HasFixedClientLimits() {
-		if !user.ClientDefaultsConfigured() {
-			jsonObj(c, nil, service.ErrClientDefaultsMissing)
+	data := &form.Inbound
+	if session.GetLoginUser(c).UsesClientPresets() {
+		preset, err := (&service.SettingService{}).ResolveClientPreset(form.PackageGB, form.PackageDays)
+		if err != nil {
+			jsonObj(c, nil, err)
 			return
 		}
-		expiry := time.Now().AddDate(0, 0, user.DefaultClientDays).UnixMilli()
-		if err := applyClientDefaults(data, user.DefaultClientGB<<30, expiry, 0); err != nil {
+		expiry := time.Now().Add(time.Duration(preset.Days) * 24 * time.Hour).UnixMilli()
+		if err := applyClientDefaults(data, preset.VolumeGB<<30, expiry, 0); err != nil {
 			jsonObj(c, nil, err)
 			return
 		}
@@ -375,7 +386,7 @@ func (a *InboundController) updateInboundClient(c *gin.Context) {
 		return
 	}
 
-	if user := session.GetLoginUser(c); user.HasFixedClientLimits() {
+	if session.GetLoginUser(c).UsesClientPresets() {
 		if err := a.preserveClientLimits(inbound, clientId); err != nil {
 			jsonObj(c, nil, err)
 			return
@@ -453,7 +464,7 @@ func (a *InboundController) resetClientTraffic(c *gin.Context) {
 }
 
 func (a *InboundController) renewClient(c *gin.Context) {
-	if session.GetLoginUser(c).HasFixedClientLimits() {
+	if session.GetLoginUser(c).UsesClientPresets() {
 		c.AbortWithStatus(403)
 		return
 	}
