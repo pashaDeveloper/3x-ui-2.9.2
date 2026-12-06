@@ -57,6 +57,9 @@ func (s *InboundService) GetInbounds(userId int) ([]*model.Inbound, error) {
 	}
 	for _, inbound := range inbounds {
 		inbound.OwnerName = names[inbound.UserId]
+		if _, err := FilterInboundClients(inbound, owner); err != nil {
+			return nil, err
+		}
 		clients, _ := s.GetClients(inbound)
 		if len(clients) == 0 || len(inbound.ClientStats) == 0 {
 			continue
@@ -912,6 +915,9 @@ func (s *InboundService) UpdateInboundClient(data *model.Inbound, clientId strin
 	if err != nil {
 		return false, err
 	}
+	if len(clients) == 0 {
+		return false, common.NewError("client is required")
+	}
 
 	var settings map[string]any
 	err = json.Unmarshal([]byte(data.Settings), &settings)
@@ -932,25 +938,10 @@ func (s *InboundService) UpdateInboundClient(data *model.Inbound, clientId strin
 	}
 
 	oldEmail := ""
-	newClientId := ""
+	newClientId := oldInbound.ClientID(clients[0])
 	clientIndex := -1
 	for index, oldClient := range oldClients {
-		oldClientId := ""
-		switch oldInbound.Protocol {
-		case "trojan":
-			oldClientId = oldClient.Password
-			newClientId = clients[0].Password
-		case "shadowsocks":
-			oldClientId = oldClient.Email
-			newClientId = clients[0].Email
-		case "hysteria":
-			oldClientId = oldClient.Auth
-			newClientId = clients[0].Auth
-		default:
-			oldClientId = oldClient.ID
-			newClientId = clients[0].ID
-		}
-		if clientId == oldClientId {
+		if clientId == oldInbound.ClientID(oldClient) {
 			oldEmail = oldClient.Email
 			clientIndex = index
 			break

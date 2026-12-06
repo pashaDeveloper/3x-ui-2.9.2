@@ -261,7 +261,8 @@ func TestDelegatedAdminsAreIsolated(t *testing.T) {
 	}
 	wizardCookie := login(wizardAdmin.Id)
 	w = request("GET", "/panel/api/inbounds/list", "", wizardCookie)
-	if !strings.Contains(w.Body.String(), "new@example") || strings.Contains(w.Body.String(), "two@example") {
+	if !strings.Contains(w.Body.String(), fmt.Sprintf(`"id":%d`, added.Id)) ||
+		strings.Contains(w.Body.String(), "new@example") || strings.Contains(w.Body.String(), "two@example") {
 		t.Fatal("unexpected inbound access: ", w.Body.String())
 	}
 	for _, path := range []string{
@@ -280,6 +281,32 @@ func TestDelegatedAdminsAreIsolated(t *testing.T) {
 	w = request("POST", "/panel/api/inbounds/addClient", addClient, wizardCookie)
 	if !strings.Contains(w.Body.String(), `"success":true`) {
 		t.Fatal(w.Body.String())
+	}
+	for _, path := range []string{
+		"/panel/api/inbounds/list",
+		fmt.Sprintf("/panel/api/inbounds/get/%d", added.Id),
+	} {
+		response := request("GET", path, "", wizardCookie)
+		if !strings.Contains(response.Body.String(), "wizard@example") || strings.Contains(response.Body.String(), "new@example") {
+			t.Fatalf("assigned inbound leaked clients for %s: %s", path, response.Body.String())
+		}
+	}
+	for _, path := range []string{
+		"/panel/api/inbounds/clientIps/new@example",
+		fmt.Sprintf("/panel/api/inbounds/%d/delClientByEmail/new@example", added.Id),
+		fmt.Sprintf("/panel/api/inbounds/%d/delClient/new-client", added.Id),
+		fmt.Sprintf("/panel/api/inbounds/%d/resetClientTraffic/new@example", added.Id),
+	} {
+		if response := request("POST", path, "", wizardCookie); response.Code != http.StatusForbidden {
+			t.Fatalf("assigned inbound allowed another admin's client operation for %s: %s", path, response.Body.String())
+		}
+	}
+	if response := request("POST", "/panel/api/inbounds/updateClient/new-client", addClient, wizardCookie); response.Code != http.StatusForbidden {
+		t.Fatal("assigned inbound allowed editing another admin's client: ", response.Body.String())
+	}
+	ownerView := request("GET", fmt.Sprintf("/panel/api/inbounds/get/%d", added.Id), "", oneCookie)
+	if !strings.Contains(ownerView.Body.String(), "new@example") || strings.Contains(ownerView.Body.String(), "wizard@example") {
+		t.Fatal("the inbound owner saw another admin's client: ", ownerView.Body.String())
 	}
 	_, client, err := (&service.InboundService{}).GetClientByEmail("wizard@example")
 	check(err)

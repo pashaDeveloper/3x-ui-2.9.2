@@ -69,6 +69,31 @@ func (u User) CanAccessInbound(inbound Inbound) bool {
 	return false
 }
 
+// ClientOwnerID uses the inbound owner for clients created before ownership was recorded.
+func (i Inbound) ClientOwnerID(traffic xray.ClientTraffic) int {
+	if traffic.CreatorAdminID != 0 {
+		return traffic.CreatorAdminID
+	}
+	return i.UserId
+}
+
+func (u User) CanManageClient(inbound Inbound, traffic xray.ClientTraffic) bool {
+	return u.CanAccessInbound(inbound) && (u.IsSuperuser || inbound.ClientOwnerID(traffic) == u.Id)
+}
+
+func (i Inbound) ClientID(client Client) string {
+	switch i.Protocol {
+	case Trojan:
+		return client.Password
+	case Shadowsocks:
+		return client.Email
+	case Hysteria:
+		return client.Auth
+	default:
+		return client.ID
+	}
+}
+
 func (u User) HasFixedClientLimits() bool {
 	return !u.IsSuperuser && u.ClientPolicy == "defaults" && u.DefaultClientGB > 0 && u.DefaultClientDays > 0
 }

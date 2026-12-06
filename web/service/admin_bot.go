@@ -195,8 +195,8 @@ func adminBotCommand(admin model.User, text string) string {
 		if id <= 0 {
 			return "Inbound unavailable."
 		}
-		inbound, err := inbounds.GetInbound(id)
-		if err != nil || inbound == nil || !admin.CanAccessInbound(*inbound) {
+		inbound, err := inbounds.GetInboundForAdmin(id, admin)
+		if err != nil {
 			return "Inbound unavailable."
 		}
 		clients, err := inbounds.GetClients(inbound)
@@ -223,7 +223,7 @@ func adminBotCommand(admin model.User, text string) string {
 			return "Usage: " + args[0] + " <email>"
 		}
 		traffic, inbound, err := inbounds.GetClientInboundByEmail(args[1])
-		if err != nil || traffic == nil || inbound == nil || !admin.CanAccessInbound(*inbound) {
+		if err != nil || traffic == nil || inbound == nil || !admin.CanManageClient(*inbound, *traffic) {
 			return "Client unavailable."
 		}
 		if args[0] == "/status" {
@@ -281,13 +281,6 @@ func adminBotSearchClients(adminID int, query string, service *InboundService) s
 	return result.String()
 }
 
-func botClientOwner(inbound *model.Inbound, client xray.ClientTraffic) int {
-	if client.CreatorAdminID > 0 {
-		return client.CreatorAdminID
-	}
-	return inbound.UserId
-}
-
 type botClientStats struct {
 	total, active, online, expired int
 	used                           int64
@@ -332,7 +325,7 @@ func collectBotStats() (botStats, error) {
 	for _, inbound := range inbounds {
 		for _, client := range inbound.ClientStats {
 			expired := client.ExpiryTime > 0 && client.ExpiryTime <= now
-			owner := botClientOwner(inbound, client)
+			owner := inbound.ClientOwnerID(client)
 			entry := stats.byOwner[owner]
 			entry.add(client, expired, online[client.Email])
 			stats.byOwner[owner] = entry
@@ -402,7 +395,7 @@ func (t *Tgbot) sendOwnerExpiryReports() {
 				continue
 			}
 			name := []rune(client.Email)
-			owner := botClientOwner(inbound, client)
+			owner := inbound.ClientOwnerID(client)
 			reports[owner] = append(reports[owner], string(name[:min(150, len(name))])+" · "+reason)
 		}
 	}

@@ -11,6 +11,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/mhsanaei/3x-ui/v2/database"
 	"github.com/mhsanaei/3x-ui/v2/database/model"
+	"github.com/mhsanaei/3x-ui/v2/web/service"
 	"github.com/mhsanaei/3x-ui/v2/web/session"
 	"github.com/mhsanaei/3x-ui/v2/xray"
 )
@@ -20,7 +21,8 @@ func ownedEmails(c *gin.Context) (map[string]bool, error) {
 	user := session.GetLoginUser(c)
 	err := database.GetDB().Model(&xray.ClientTraffic{}).Select("client_traffics.email").
 		Joins("JOIN inbounds ON inbounds.id = client_traffics.inbound_id").
-		Where("inbounds.user_id = ? OR inbounds.id IN ?", user.Id, user.AllowedInboundIDs).Scan(&emails).Error
+		Where("(inbounds.user_id = ? OR inbounds.id IN ?) AND (client_traffics.creator_admin_id = ? OR (COALESCE(client_traffics.creator_admin_id, 0) = 0 AND inbounds.user_id = ?))",
+			user.Id, user.AllowedInboundIDs, user.Id, user.Id).Scan(&emails).Error
 	result := make(map[string]bool, len(emails))
 	for _, email := range emails {
 		result[email] = true
@@ -90,11 +92,18 @@ func inboundOwnership(c *gin.Context) {
 			deny()
 			return
 		}
+		if len(ids) != 0 && ids[0] != body.Id {
+			deny()
+			return
+		}
 		ids = append(ids, body.Id)
 	}
 	if email := c.Param("email"); email != "" {
 		var traffic xray.ClientTraffic
-		if database.GetDB().Where("email = ?", email).First(&traffic).Error != nil {
+		var inbound model.Inbound
+		if database.GetDB().Where("email = ?", email).First(&traffic).Error != nil ||
+			database.GetDB().First(&inbound, traffic.InboundId).Error != nil ||
+			!u.CanManageClient(inbound, traffic) || (len(ids) != 0 && ids[0] != traffic.InboundId) {
 			deny()
 			return
 		}
@@ -116,11 +125,45 @@ func inboundOwnership(c *gin.Context) {
 	}
 	for _, id := range ids {
 		var inbound model.Inbound
-		if database.GetDB().Select("id", "user_id").First(&inbound, id).Error != nil ||
+		if database.GetDB().Preload("ClientStats").First(&inbound, id).Error != nil ||
 			(inbound.UserId != u.Id && (!clientOperation || !u.CanAccessInbound(inbound))) {
 			deny()
 			return
 		}
+		if clientID := c.Param("clientId"); clientID != "" {
+			if !canManageClientID(*u, &inbound, clientID) {
+				deny()
+				return
+			}
+		} else if !clientOperation {
+			hidden, err := service.FilterInboundClients(&inbound, *u)
+			if err != nil || hidden {
+				deny()
+				return
+			}
+		}
 	}
 	c.Next()
+}
+
+func canManageClientID(user model.User, inbound *model.Inbound, id string) bool {
+	clients, err := (&service.InboundService{}).GetClients(inbound)
+	if err != nil {
+		return false
+	}
+	traffic := make(map[string]xray.ClientTraffic, len(inbound.ClientStats))
+	for _, stat := range inbound.ClientStats {
+		traffic[strings.ToLower(stat.Email)] = stat
+	}
+	found := false
+	for _, client := range clients {
+		if inbound.ClientID(client) != id {
+			continue
+		}
+		if !user.CanManageClient(*inbound, traffic[strings.ToLower(client.Email)]) {
+			return false
+		}
+		found = true
+	}
+	return found
 }

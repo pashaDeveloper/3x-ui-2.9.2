@@ -249,6 +249,9 @@ func centralBotReply(admin model.User, job centralBotJob) string {
 	case "menu", "/start", "/menu", "/help":
 		return "مدیریت 3x-ui\n\n/clients <inbound_id> [page]\n/add_client <inbound_id> <email>\n/status <email>\n/enable <email>\n/disable <email>"
 	case "/stats":
+		if !admin.IsSuperuser {
+			return adminBotCommand(admin, action)
+		}
 		stats, err := collectBotStats()
 		if err != nil {
 			return "دریافت آمار ممکن نشد."

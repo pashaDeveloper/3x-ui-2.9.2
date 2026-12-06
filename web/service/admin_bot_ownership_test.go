@@ -1,0 +1,52 @@
+package service
+
+import (
+	"fmt"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/mhsanaei/3x-ui/v2/database"
+	"github.com/mhsanaei/3x-ui/v2/database/model"
+	"github.com/mhsanaei/3x-ui/v2/xray"
+)
+
+func TestAdminBotAssignedInboundShowsOnlyOwnClients(t *testing.T) {
+	if err := database.InitDB(filepath.Join(t.TempDir(), "panel.db")); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = database.CloseDB() })
+	db := database.GetDB()
+	var owner model.User
+	if err := db.First(&owner).Error; err != nil {
+		t.Fatal(err)
+	}
+	inbound := model.Inbound{
+		UserId: owner.Id, Tag: "shared", Protocol: model.VLESS,
+		Settings: `{"clients":[{"email":"owner@example"},{"email":"reseller@example"}]}`,
+	}
+	if err := db.Create(&inbound).Error; err != nil {
+		t.Fatal(err)
+	}
+	admin := model.User{Username: "reseller", AllowedInboundIDs: []int{inbound.Id}}
+	if err := db.Create(&admin).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&[]xray.ClientTraffic{
+		{InboundId: inbound.Id, Email: "owner@example", Enable: true},
+		{InboundId: inbound.Id, Email: "reseller@example", CreatorAdminID: admin.Id, Enable: true},
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+	for _, command := range []string{fmt.Sprintf("/clients %d", inbound.Id), "example"} {
+		reply := adminBotCommand(admin, command)
+		if !strings.Contains(reply, "reseller@example") || strings.Contains(reply, "owner@example") {
+			t.Fatalf("%q returned clients outside the admin scope: %q", command, reply)
+		}
+	}
+	for _, command := range []string{"/status owner@example", "/disable owner@example", "/enable owner@example"} {
+		if reply := adminBotCommand(admin, command); reply != "Client unavailable." {
+			t.Fatalf("%q unexpectedly returned %q", command, reply)
+		}
+	}
+}

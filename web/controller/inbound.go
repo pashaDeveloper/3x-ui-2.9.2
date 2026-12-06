@@ -104,7 +104,7 @@ func (a *InboundController) saveWireGuardPeers(c *gin.Context) {
 			form.Peers[i].Package = plan
 		}
 	}
-	jsonObj(c, nil, service.UpdateWireGuardPeers(id, form.Original, form.Peers))
+	jsonObj(c, nil, service.UpdateAdminWireGuardPeers(id, form.Original, form.Peers, *session.GetLoginUser(c)))
 }
 
 // getInbounds retrieves the list of inbounds for the logged-in user.
@@ -125,7 +125,7 @@ func (a *InboundController) getInbound(c *gin.Context) {
 		jsonMsg(c, I18nWeb(c, "get"), err)
 		return
 	}
-	inbound, err := a.inboundService.GetInbound(id)
+	inbound, err := a.inboundService.GetInboundForAdmin(id, *session.GetLoginUser(c))
 	if err != nil {
 		jsonMsg(c, I18nWeb(c, "pages.inbounds.toasts.obtain"), err)
 		return
@@ -325,11 +325,7 @@ func (a *InboundController) addInboundClient(c *gin.Context) {
 			return
 		}
 	}
-	creatorID := 0
-	if user := session.GetLoginUser(c); !user.IsSuperuser {
-		creatorID = user.Id
-	}
-	needRestart, err := a.inboundService.AddInboundClient(data, creatorID)
+	needRestart, err := a.inboundService.AddInboundClient(data, session.GetLoginUser(c).Id)
 	if err != nil {
 		jsonMsg(c, I18nWeb(c, "somethingWentWrong"), err)
 		return
@@ -421,16 +417,7 @@ func (a *InboundController) preserveClientLimits(data *model.Inbound, clientID s
 		return err
 	}
 	for _, client := range clients {
-		id := client.ID
-		switch original.Protocol {
-		case model.Trojan:
-			id = client.Password
-		case model.Shadowsocks:
-			id = client.Email
-		case model.Hysteria:
-			id = client.Auth
-		}
-		if id == clientID {
+		if original.ClientID(client) == clientID {
 			return applyClientDefaults(data, client.TotalGB, client.ExpiryTime, client.Reset)
 		}
 	}

@@ -33,6 +33,7 @@ type WireGuardPeer struct {
 	SplitDefaultRoutes bool          `json:"splitDefaultRoutes,omitempty"`
 	ValidityStart      int64         `json:"validityStart,omitempty"`
 	SharedClientID     string        `json:"sharedClientId,omitempty"`
+	CreatorAdminID     int           `json:"creatorAdminId,omitempty"`
 }
 
 type wireGuardClientDefaults struct {
@@ -52,6 +53,10 @@ func validateWireGuardInbound(inbound *model.Inbound) error {
 }
 
 func UpdateWireGuardPeers(id int, original string, peers []WireGuardPeer) error {
+	return updateWireGuardPeers(id, original, peers, 0)
+}
+
+func updateWireGuardPeers(id int, original string, peers []WireGuardPeer, creatorID int) error {
 	if peers == nil {
 		return errors.New("Peer list is required")
 	}
@@ -70,7 +75,12 @@ func UpdateWireGuardPeers(id int, original string, peers []WireGuardPeer) error 
 	for i := range peers {
 		peer := &peers[i]
 		// Only account creation can associate a peer with a shared quota.
-		peer.SharedClientID = previousPeers[peer.PublicKey].SharedClientID
+		previous, exists := previousPeers[peer.PublicKey]
+		peer.SharedClientID = previous.SharedClientID
+		peer.CreatorAdminID = creatorID
+		if exists {
+			peer.CreatorAdminID = previous.CreatorAdminID
+		}
 		peer.ValidityStart = 0
 		if peer.Package != nil {
 			peer.ValidityStart = now
@@ -141,6 +151,45 @@ func UpdateWireGuardPeers(id int, original string, peers []WireGuardPeer) error 
 	}
 	(&XrayService{}).SetToNeedRestart()
 	return nil
+}
+
+// UpdateAdminWireGuardPeers applies edits to the admin's peers without replacing
+// the hidden peers on the same inbound.
+func UpdateAdminWireGuardPeers(id int, original string, peers []WireGuardPeer, admin model.User) error {
+	if admin.IsSuperuser {
+		return UpdateWireGuardPeers(id, original, peers)
+	}
+	if peers == nil {
+		return errors.New("Peer list is required")
+	}
+	var inbound model.Inbound
+	if err := database.GetDB().Preload("ClientStats").First(&inbound, id).Error; err != nil {
+		return err
+	}
+	if inbound.Protocol != model.WireGuard || !admin.CanAccessInbound(inbound) {
+		return errors.New("Inbound unavailable")
+	}
+	snapshot := inbound
+	if _, err := FilterInboundClients(&snapshot, admin); err != nil {
+		return err
+	}
+	if snapshot.Settings != original {
+		return errors.New("WireGuard settings changed. Reopen the peer list and try again.")
+	}
+	var all, visible struct{ Peers []WireGuardPeer }
+	if json.Unmarshal([]byte(inbound.Settings), &all) != nil || json.Unmarshal([]byte(original), &visible) != nil {
+		return errors.New("Invalid WireGuard settings")
+	}
+	owned := make(map[string]bool, len(visible.Peers))
+	for _, peer := range visible.Peers {
+		owned[peer.PublicKey] = true
+	}
+	for _, peer := range all.Peers {
+		if !owned[peer.PublicKey] {
+			peers = append(peers, peer)
+		}
+	}
+	return updateWireGuardPeers(id, inbound.Settings, peers, admin.Id)
 }
 
 func wireGuardKey(value string) bool {
