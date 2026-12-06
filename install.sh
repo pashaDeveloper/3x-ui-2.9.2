@@ -838,6 +838,9 @@ build_source_package() {
     (
         export PATH="$go_root/bin:$PATH"
         export GOTOOLCHAIN=local
+        # A transient systemd service can run without HOME or the default Go caches.
+        export GOPATH="${GOPATH:-$source_work_dir/gopath}"
+        export GOCACHE="${GOCACHE:-$source_work_dir/go-cache}"
         cd "$source_work_dir/src" || exit 1
         CGO_ENABLED=1 CGO_CFLAGS="-D_LARGEFILE64_SOURCE" go build -ldflags "-w -s -X github.com/mhsanaei/3x-ui/v2/web/controller.installedSourceRevision=$source_revision" -o "$package_dir/x-ui" main.go || exit 1
         sh -e ./DockerInit.sh "$go_arch" || exit 1
