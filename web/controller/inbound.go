@@ -2,6 +2,7 @@ package controller
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strconv"
 	"time"
@@ -46,6 +47,8 @@ func (a *InboundController) initRouter(g *gin.RouterGroup) {
 	g.POST("/:id/delClient/:clientId", a.delInboundClient)
 	g.POST("/updateClient/:clientId", a.updateInboundClient)
 	g.POST("/:id/resetClientTraffic/:email", a.resetClientTraffic)
+	g.POST("/:id/renewClient/:email", a.renewClient)
+	g.POST("/:id/settleClientDebt/:email", a.settleClientDebt)
 	g.POST("/resetAllTraffics", a.resetAllTraffics)
 	g.POST("/resetAllClientTraffics/:id", a.resetAllClientTraffics)
 	g.POST("/delDepletedClients/:id", a.delDepletedClients)
@@ -454,6 +457,55 @@ func (a *InboundController) resetClientTraffic(c *gin.Context) {
 	}
 }
 
+func (a *InboundController) renewClient(c *gin.Context) {
+	if session.GetLoginUser(c).HasFixedClientLimits() {
+		c.AbortWithStatus(403)
+		return
+	}
+	id, err := strconv.Atoi(c.Param("id"))
+	if err != nil || id <= 0 {
+		jsonObj(c, nil, fmt.Errorf("invalid inbound ID"))
+		return
+	}
+	var form struct {
+		ExpectedStart *int64 `json:"expectedStart" form:"expectedStart" binding:"required"`
+	}
+	if err := c.ShouldBind(&form); err != nil {
+		jsonObj(c, nil, err)
+		return
+	}
+	err = a.inboundService.RenewClient(id, c.Param("email"), *form.ExpectedStart)
+	if err == nil {
+		a.xrayService.SetToNeedRestart()
+	}
+	writeClientDebtResult(c, "clientDebt.renewed", err)
+}
+
+func (a *InboundController) settleClientDebt(c *gin.Context) {
+	id, err := strconv.Atoi(c.Param("id"))
+	if err != nil || id <= 0 {
+		jsonObj(c, nil, fmt.Errorf("invalid inbound ID"))
+		return
+	}
+	var form struct {
+		Owed int `json:"owed" form:"owed" binding:"required,min=1"`
+		Paid int `json:"paid" form:"paid" binding:"required,min=1,ltefield=Owed"`
+	}
+	if err := c.ShouldBind(&form); err != nil {
+		jsonObj(c, nil, err)
+		return
+	}
+	err = a.inboundService.SettleClientDebt(id, c.Param("email"), form.Owed, form.Paid)
+	writeClientDebtResult(c, "clientDebt.settled", err)
+}
+
+func writeClientDebtResult(c *gin.Context, message string, err error) {
+	if errors.Is(err, service.ErrClientDebtChanged) {
+		err = errors.New(I18nWeb(c, "clientDebt.changed"))
+	}
+	jsonMsg(c, I18nWeb(c, message), err)
+}
+
 // resetAllTraffics resets all traffic counters across all inbounds.
 func (a *InboundController) resetAllTraffics(c *gin.Context) {
 	err := a.inboundService.ResetAllTraffics()
@@ -494,7 +546,6 @@ func (a *InboundController) importInbound(c *gin.Context) {
 	}
 	user := session.GetLoginUser(c)
 	inbound.Id = 0
-	inbound.ClientStats = nil
 	inbound.UserId = user.Id
 	if inbound.Listen == "" || inbound.Listen == "0.0.0.0" || inbound.Listen == "::" || inbound.Listen == "::0" {
 		inbound.Tag = fmt.Sprintf("inbound-%v", inbound.Port)
@@ -502,13 +553,8 @@ func (a *InboundController) importInbound(c *gin.Context) {
 		inbound.Tag = fmt.Sprintf("inbound-%v:%v", inbound.Listen, inbound.Port)
 	}
 
-	for index := range inbound.ClientStats {
-		inbound.ClientStats[index].Id = 0
-		inbound.ClientStats[index].Enable = true
-	}
-
 	needRestart := false
-	inbound, needRestart, err = a.inboundService.AddInbound(inbound)
+	inbound, needRestart, err = a.inboundService.ImportInbound(inbound)
 	jsonMsgObj(c, I18nWeb(c, "pages.inbounds.toasts.inboundCreateSuccess"), inbound, err)
 	if err == nil && needRestart {
 		a.xrayService.SetToNeedRestart()

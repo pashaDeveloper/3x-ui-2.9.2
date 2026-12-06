@@ -108,6 +108,7 @@ func inboundOwnership(c *gin.Context) {
 		strings.Contains(path, "/delClient/") || strings.Contains(path, "/delClientByEmail/") ||
 		strings.Contains(path, "/getClientTraffics/") || strings.Contains(path, "/clientIps/") ||
 		strings.Contains(path, "/clearClientIps/") || strings.Contains(path, "/resetClientTraffic/") ||
+		strings.Contains(path, "/renewClient/") || strings.Contains(path, "/settleClientDebt/") ||
 		strings.Contains(path, "/get/") || operation == "wireguardPeers"
 	if u.ClientPolicy != "" && !clientOperation {
 		deny()

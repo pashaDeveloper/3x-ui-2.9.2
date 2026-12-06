@@ -9,7 +9,6 @@
     subClashUrl: el.getAttribute('data-subclash-url') || '',
     download: el.getAttribute('data-download') || '',
     upload: el.getAttribute('data-upload') || '',
-    used: el.getAttribute('data-used') || '',
     total: el.getAttribute('data-total') || '',
     remained: el.getAttribute('data-remained') || '',
     expireMs: (parseInt(el.getAttribute('data-expire') || '0', 10) || 0) * 1000,
@@ -19,18 +18,12 @@
     downloadByte: parseInt(el.getAttribute('data-downloadbyte') || '0', 10) || 0,
     uploadByte: parseInt(el.getAttribute('data-uploadbyte') || '0', 10) || 0,
     totalByte: parseInt(el.getAttribute('data-totalbyte') || '0', 10) || 0,
-    datepicker: el.getAttribute('data-datepicker') || 'gregorian',
   };
-
-  // Normalize lastOnline to milliseconds if it looks like seconds
-  if (data.lastOnlineMs && data.lastOnlineMs < 10_000_000_000) {
-    data.lastOnlineMs *= 1000;
-  }
 
   function copy(text) {
     ClipboardManager.copyText(text).then(ok => {
       const messageType = ok ? 'success' : 'error';
-      Vue.prototype.$message[messageType](ok ? 'Copied' : 'Copy failed');
+      Vue.prototype.$message[messageType](ok ? el.dataset.copied : el.dataset.copyFailed);
     });
   }
 
@@ -54,12 +47,10 @@
     data: {
       themeSwitcher,
       app: data,
-      lang: '',
       now: Date.now(),
       viewportWidth: (typeof window !== 'undefined' ? window.innerWidth : 1024),
     },
     async mounted() {
-      this.lang = LanguageManager.getLanguage();
       for (const section of document.querySelectorAll('.subscription-config')) {
         const canvas = section.querySelector('.subscription-config-qr');
         const value = section.querySelector('.subscription-config-value').textContent;
@@ -79,33 +70,46 @@
       clearInterval(this._clock);
     },
     computed: {
+      lastActivity() {
+        return IntlUtil.formatActivityTime(this.app.lastOnlineMs, this.now, 'fa-IR');
+      },
       isMobile() {
         return this.viewportWidth < 576;
       },
       isUnlimited() {
         return !this.app.totalByte;
       },
+      remainingBytes() {
+        return Math.max(0, this.app.totalByte - this.app.uploadByte - this.app.downloadByte);
+      },
+      lowTraffic() {
+        return !this.isUnlimited && this.remainingBytes < 5 * 1024 ** 3;
+      },
       trafficPercent() {
         if (this.isUnlimited) return 100;
-        const used = this.app.uploadByte + this.app.downloadByte;
-        return Math.max(0, Math.min(100, (1 - used / this.app.totalByte) * 100));
+        return Math.min(100, this.remainingBytes / this.app.totalByte * 100);
       },
       validityEnd() {
         return this.app.wireguardDays
           ? (this.app.validityStart || this.now) + this.app.wireguardDays * 86400000
           : this.app.expireMs;
       },
+      remainingValidity() {
+        return Math.max(0, this.validityEnd - this.now);
+      },
       remainingDays() {
-        return Math.ceil(Math.max(0, this.validityEnd - this.now) / 86400000);
+        return Math.ceil(this.remainingValidity / 86400000);
+      },
+      lowValidity() {
+        return this.validityEnd > 0 && this.remainingDays < 5;
       },
       validityPercent() {
         if (!this.validityEnd) return 100;
-        const remaining = this.validityEnd - this.now;
-        if (remaining <= 0) return 0;
+        if (!this.remainingValidity) return 0;
         const duration = this.app.wireguardDays
           ? this.app.wireguardDays * 86400000
           : this.app.validityStart > 0 ? this.validityEnd - this.app.validityStart : 0;
-        return duration > 0 ? Math.min(100, remaining / duration * 100) : null;
+        return duration > 0 ? Math.min(100, this.remainingValidity / duration * 100) : null;
       },
       isActive() {
         const now = Date.now();
@@ -138,6 +142,12 @@
     methods: {
       copy,
       open,
+      shortDate(timestamp) {
+        return IntlUtil.formatShortDate(timestamp, 'fa-IR');
+      },
+      formatNumber(number) {
+        return IntlUtil.formatNumber(number, 'fa-IR');
+      },
       copyConfig(event) {
         const section = event.currentTarget.closest('.subscription-config');
         copy(section.querySelector('.subscription-config-value').textContent);

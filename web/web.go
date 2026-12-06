@@ -91,6 +91,11 @@ func EmbeddedAssets() embed.FS {
 	return assetsFS
 }
 
+// EmbeddedTranslations returns the translation files used by the panel.
+func EmbeddedTranslations() embed.FS {
+	return i18nFS
+}
+
 // Server represents the main web server for the 3x-ui panel with controllers, services, and scheduled jobs.
 type Server struct {
 	httpServer *http.Server

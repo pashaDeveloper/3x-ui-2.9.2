@@ -903,6 +903,28 @@ class FileManager {
 }
 
 class IntlUtil {
+    static formatActivityTime(timestamp, now = Date.now(), language = LanguageManager.getLanguage()) {
+        if (!timestamp) return '-';
+        const time = timestamp < 10_000_000_000 ? timestamp * 1000 : timestamp;
+        const seconds = Math.max(0, Math.floor((now - time) / 1000));
+        const formatter = new Intl.RelativeTimeFormat(language);
+        if (seconds >= 86400) return formatter.format(-Math.floor(seconds / 86400), 'day');
+        if (seconds >= 3600) return formatter.format(-Math.floor(seconds / 3600), 'hour');
+        if (seconds >= 60) return formatter.format(-Math.floor(seconds / 60), 'minute');
+        return formatter.format(-seconds, 'second');
+    }
+
+    static formatShortDate(timestamp, language = LanguageManager.getLanguage()) {
+        return new Intl.DateTimeFormat(language, {
+            day: 'numeric',
+            month: 'long',
+        }).format(timestamp);
+    }
+
+    static formatNumber(number, language = LanguageManager.getLanguage()) {
+        return new Intl.NumberFormat(language).format(number);
+    }
+
     static formatDate(date) {
         const language = LanguageManager.getLanguage()
 

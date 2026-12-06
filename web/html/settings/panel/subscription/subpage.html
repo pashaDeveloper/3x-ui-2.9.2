@@ -3,21 +3,47 @@
 <script src="{{ .base_path }}assets/moment/moment-jalali.min.js?{{ .cur_ver }}"></script>
 <script src="{{ .base_path }}assets/vue/vue.min.js?{{ .cur_ver }}"></script>
 <script src="{{ .base_path }}assets/ant-design-vue/antd.min.js"></script>
-<script src="{{ .base_path }}assets/js/util/index.js?{{ .cur_ver }}"></script>
+<script src="{{ .base_path }}assets/js/util/index.js?{{ .cur_ver }}&amp;rev=activity-validity-locale"></script>
 <script src="{{ .base_path }}assets/qrcode/qrious2.min.js?{{ .cur_ver }}"></script>
 <style>
     .subscription-page .subscription-config {
-        margin-top: 20px;
-        padding-top: 16px;
-        border-top: 1px solid rgba(128, 128, 128, .35);
+        margin-bottom: 20px;
         text-align: center;
+    }
+
+    .subscription-page .subscription-config-card {
+        width: min(100%, 480px);
+        margin: 0 auto 10px;
+        padding: clamp(14px, 4vw, 24px);
+        border: 1px solid #bfdfca;
+        border-radius: 14px;
+        background: #e9f8ee;
+        color: #173a2c;
+    }
+
+    .subscription-page .subscription-config-name {
+        margin: 0 0 8px;
+        color: inherit;
+        font-size: clamp(1.45rem, 5vw, 2rem);
+        font-weight: 750;
+        line-height: 1.25;
+        overflow-wrap: anywhere;
+    }
+
+    .subscription-page .subscription-config-details {
+        display: flex;
+        justify-content: center;
+        flex-wrap: wrap;
+        gap: 4px 12px;
+        margin: 0 0 10px;
+        overflow-wrap: anywhere;
     }
 
     .subscription-page .subscription-config-qr {
         display: block;
-        width: min(100%, 300px);
+        width: min(100%, 380px);
         height: auto;
-        margin: 0 auto 12px;
+        margin: 0 auto;
         border-radius: 8px;
         image-rendering: pixelated;
     }
@@ -28,25 +54,51 @@
         justify-content: center;
         gap: 8px;
     }
-    .subscription-page .subscription-config-value {
-        margin: 12px 0 0;
-        padding: 14px;
-        border: 1px solid currentColor;
-        border-radius: 12px;
-        white-space: pre-wrap;
-        overflow-wrap: anywhere;
-        text-align: left;
+    .subscription-page .subscription-meter {
+        width: 320px;
+        max-width: 100%;
     }
 
-    .subscription-page .subscription-traffic {
+    .subscription-page .subscription-meter-labels {
         display: flex;
-        align-items: center;
+        justify-content: space-between;
         gap: 8px;
     }
 
-    .subscription-page .subscription-traffic .ant-progress {
-        flex: 0 1 160px;
-        min-width: 48px;
+    .subscription-page .subscription-meter-low .ant-progress-inner {
+        background-color: #ffe2e2;
+    }
+
+    .subscription-page .subscription-meter-unlimited {
+        position: relative;
+    }
+
+    .subscription-page .subscription-meter-unlimited-symbol {
+        position: absolute;
+        inset: 0;
+        display: grid;
+        place-items: center;
+        color: #fff;
+        font-size: 15px;
+        line-height: 1;
+        pointer-events: none;
+    }
+
+    .subscription-page .subscription-validity-remaining {
+        position: relative;
+        inset-inline-start: var(--validity-position);
+        display: flex;
+        justify-content: center;
+        width: 0;
+        white-space: nowrap;
+        transition: inset-inline-start .4s cubic-bezier(.08, .82, .17, 1);
+        font-weight: 600;
+    }
+
+    @media (max-width: 575px) {
+        .subscription-page .subscription-meter {
+            width: 100%;
+        }
     }
 
 </style>
@@ -59,14 +111,7 @@
             <a-col :xs="24" :sm="22" :md="18" :lg="14" :xl="12">
                 <a-card hoverable class="subscription-card">
                     <template #title>
-                        <a-space>
-                            <span>{{ i18n "subscription.title" }}</span>
-                            {{ if .wireguard }}
-                            <a-tag><span v-pre>{{ if .wireguard.Name }}{{ .wireguard.Name }}{{ else }}WireGuard{{ end }}</span></a-tag>
-                            {{ else }}
-                            <a-tag>{{ .sId }}</a-tag>
-                            {{ end }}
-                        </a-space>
+                        <span>{{ i18n "subscription.title" }}</span>
                     </template>
                     <template #extra>
                         <a-popover :overlay-class-name="themeSwitcher.currentTheme" title='{{ i18n "menu.settings" }}'
@@ -74,39 +119,92 @@
                             <template #content>
                                 <a-space direction="vertical" :size="10">
                                     <a-theme-switch-login></a-theme-switch-login>
-                                    <span>{{ i18n "pages.settings.language"
-                                        }}</span>
-                                    <a-select ref="selectLang" class="w-100" v-model="lang"
-                                        @change="LanguageManager.setLanguage(lang)"
-                                        :dropdown-class-name="themeSwitcher.currentTheme">
-                                        <a-select-option :value="l.value" label="English"
-                                            v-for="l in LanguageManager.supportedLanguages" :key="l.value">
-                                            <span role="img" :aria-label="l.name" v-text="l.icon"></span>
-                                            &nbsp;&nbsp;<span v-text="l.name"></span>
-                                        </a-select-option>
-                                    </a-select>
                                 </a-space>
                             </template>
                             <a-button shape="circle" icon="setting"></a-button>
                         </a-popover>
                     </template>
 
-                    <a-form layout="vertical">
-                        {{ if not .wireguard }}
-                        <a-form-item>
-                            <div class="subscription-actions">
-                                <a-button icon="copy" @click="copy(app.subUrl)">{{ i18n "copy" }} · {{ i18n "subscription.title" }}</a-button>
-                                <a-button v-if="app.subJsonUrl" icon="copy" @click="copy(app.subJsonUrl)">JSON</a-button>
-                                <a-button v-if="app.subClashUrl" icon="copy" @click="copy(app.subClashUrl)">Clash / Mihomo</a-button>
+                    {{ range $index, $entry := .configs }}
+                    <section class="subscription-config" data-config-index="{{ $index }}">
+                        <div class="subscription-config-card">
+                            {{ with $entry.Username }}
+                            <h3 class="subscription-config-name" dir="auto" v-pre>{{ . }}</h3>
+                            {{ end }}
+                            <div class="subscription-config-details">
+                                <bdi v-pre>{{ $entry.Protocol }}</bdi>
+                                <bdi v-pre>{{ with $entry.Name }}{{ . }}{{ else }}{{ $entry.Port }}{{ end }}</bdi>
+                                <span>
+                                    {{ if gt $entry.ExpiryTime 0 }}
+                                    [[ shortDate({{ $entry.ExpiryTime }}) ]]
+                                    {{ else if eq $entry.ExpiryTime 0 }}
+                                    <span aria-label='{{ i18n "subscription.noExpiry" }}'>∞</span>
+                                    {{ else }}—{{ end }}
+                                </span>
                             </div>
+                            <canvas class="subscription-config-qr" role="img" aria-label="QR {{ $entry.Protocol }}"></canvas>
+                        </div>
+                        <div class="subscription-actions">
+                            <a-button icon="copy" @click="exportConfigQR($event, true)">{{ i18n "qrImage.copy" }}</a-button>
+                            <a-button icon="download" @click="exportConfigQR($event, false)">{{ i18n "qrImage.download" }}</a-button>
+                            {{ if $entry.WireGuard }}
+                            <a-button icon="download" href="./{{ $entry.WireGuard.Token }}?download=1">{{ i18n "wireguardPeers.downloadConfig" }}</a-button>
+                            {{ end }}
+                            <a-button icon="copy" @click="copyConfig">{{ i18n "wireguardPeers.copyConfig" }}</a-button>
+                        </div>
+                        <pre class="subscription-config-value" v-pre hidden>{{ if $entry.WireGuard }}{{ $entry.WireGuard.Config }}{{ else }}{{ $entry.Link }}{{ end }}</pre>
+                    </section>
+                    {{ end }}
+
+                    <a-form layout="vertical">
+                        <a-form-item>
+                            <a-descriptions bordered :column="1" size="small" :layout="isMobile ? 'vertical' : 'horizontal'">
+                                <a-descriptions-item label='{{ i18n "pages.inbounds.traffic" }}'>
+                                    <div class="subscription-meter" :class="{ 'subscription-meter-low': lowTraffic }">
+                                        {{ if and .wireguard (not .wireguard.Account) }}
+                                        <div class="subscription-meter-labels">
+                                            <span title='{{ i18n "wireguardPeers.usageUnavailable" }}'>—</span>
+                                            <span dir="ltr">{{ with .wireguard.Plan }}{{ .VolumeGB }} GB{{ else }}∞{{ end }}</span>
+                                        </div>
+                                        <a-progress aria-hidden="true" :percent="100" :show-info="false" stroke-color="#008771" stroke-linecap="square"></a-progress>
+                                        {{ else }}
+                                        <div class="subscription-meter-labels">
+                                            <span dir="ltr" title='{{ i18n "remained" }}'>[[ isUnlimited ? '∞' : app.remained ]]</span>
+                                            <span dir="ltr">[[ isUnlimited ? '∞' : app.total ]]</span>
+                                        </div>
+                                        <a-progress :percent="trafficPercent" :show-info="false" :stroke-color="lowTraffic ? '#d9363e' : '#008771'" stroke-linecap="square"
+                                            :aria-hidden="isUnlimited"></a-progress>
+                                        {{ end }}
+                                    </div>
+                                </a-descriptions-item>
+                                <a-descriptions-item label='{{ i18n "subscription.expiry" }}'>
+                                    <div v-if="validityEnd" class="subscription-meter" :class="{ 'subscription-meter-low': lowValidity }">
+                                        <div class="subscription-meter-labels">
+                                            <span>[[ app.validityStart > 0 ? shortDate(app.validityStart) : '—' ]]</span>
+                                            <span>[[ shortDate(validityEnd) ]]</span>
+                                        </div>
+                                        <div>
+                                            <a-progress :percent="validityPercent ?? 0" :aria-hidden="validityPercent === null"
+                                                :show-info="false" :stroke-color="lowValidity ? '#d9363e' : '#1677b8'" stroke-linecap="square"></a-progress>
+                                            <div class="subscription-validity-remaining" :style="{ '--validity-position': (validityPercent ?? 0) + '%' }">[[ formatNumber(remainingDays) ]] {{ i18n "day" }}</div>
+                                        </div>
+                                    </div>
+                                    <div v-else class="subscription-meter" aria-label='{{ i18n "subscription.noExpiry" }}'>
+                                        <div class="subscription-meter-labels" aria-hidden="true">
+                                            <span>∞</span>
+                                            <span>∞</span>
+                                        </div>
+                                        <div class="subscription-meter-unlimited" aria-hidden="true">
+                                            <a-progress :percent="100" :show-info="false" stroke-color="#1677b8" stroke-linecap="square"></a-progress>
+                                            <span class="subscription-meter-unlimited-symbol">∞</span>
+                                        </div>
+                                    </div>
+                                </a-descriptions-item>
+                            </a-descriptions>
                         </a-form-item>
-                        {{ end }}
                         <a-form-item>
                             <a-descriptions bordered :column="1" size="small">
                                 {{ if .wireguard }}
-                                <a-descriptions-item label='{{ i18n "username" }}'>
-                                    <span v-pre>{{ if .wireguard.Name }}{{ .wireguard.Name }}{{ else }}—{{ end }}</span>
-                                </a-descriptions-item>
                                 <a-descriptions-item label='{{ i18n "protocol" }}'>WireGuard</a-descriptions-item>
                                 <a-descriptions-item label='{{ i18n "subscription.status" }}'>
                                     <a-tag :color="isActive ? 'green' : 'red'">
@@ -117,30 +215,7 @@
                                 <a-descriptions-item label='{{ i18n "pages.xray.wireguard.allowedIPs" }}'>
                                     {{ range .wireguard.AllowedIPs }}<a-tag>{{ . }}</a-tag>{{ end }}
                                 </a-descriptions-item>
-                                <a-descriptions-item label='{{ i18n "pages.inbounds.traffic" }}'>
-                                    <div class="subscription-traffic">
-                                        {{ if .wireguard.Account }}
-                                        <span dir="ltr">[[ app.used ]]</span>
-                                        <a-progress :percent="trafficPercent" :show-info="false" stroke-color="#008771"></a-progress>
-                                        <span dir="ltr">[[ isUnlimited ? '∞' : app.total ]]</span>
-                                        {{ else }}
-                                        <span title='{{ i18n "wireguardPeers.usageUnavailable" }}'>0 B</span>
-                                        <a-progress aria-hidden="true" :percent="100" :show-info="false" stroke-color="#008771"></a-progress>
-                                        <span dir="ltr">{{ with .wireguard.Plan }}{{ .VolumeGB }} GB{{ else }}∞{{ end }}</span>
-                                        {{ end }}
-                                    </div>
-                                </a-descriptions-item>
-                                <a-descriptions-item label='{{ i18n "clientPresets.days" }}'>
-                                    <div class="subscription-traffic">
-                                        <span>[[ validityEnd ? remainingDays : '∞' ]]</span>
-                                        <a-progress :percent="validityPercent" :show-info="false" stroke-color="#1677b8"></a-progress>
-                                        <span>{{ if .wireguard.Account }}[[ validityEnd ? IntlUtil.formatDate(validityEnd) : '∞' ]]{{ else }}{{ with .wireguard.Plan }}{{ .Days }} {{ i18n "day" }}{{ else }}∞{{ end }}{{ end }}</span>
-                                    </div>
-                                </a-descriptions-item>
                                 {{ else }}
-                                <a-descriptions-item label='{{ i18n "subscription.subId" }}'>[[
-                                    app.sId
-                                    ]]</a-descriptions-item>
                                 <a-descriptions-item label='{{ i18n "subscription.status" }}'>
                                     <template v-if="isUnlimited">
                                         <a-tag color="purple">{{ i18n
@@ -160,55 +235,22 @@
                                 <a-descriptions-item label='{{ i18n "subscription.uploaded" }}'>[[
                                     app.upload
                                     ]]</a-descriptions-item>
-                                <a-descriptions-item label='{{ i18n "pages.inbounds.traffic" }}'>
-                                    <div class="subscription-traffic">
-                                        <span dir="ltr">[[ app.used ]]</span>
-                                        <a-progress :percent="trafficPercent" :show-info="false" stroke-color="#008771"
-                                            :aria-hidden="isUnlimited"></a-progress>
-                                        <span dir="ltr">[[ isUnlimited ? '∞' : app.total ]]</span>
-                                    </div>
-                                </a-descriptions-item>
-                                <a-descriptions-item v-if="app.totalByte > 0" label='{{ i18n "remained" }}'>[[
-                                    app.remained ]]</a-descriptions-item>
                                 <a-descriptions-item label='{{ i18n "lastOnline" }}'>
-                                    <template v-if="app.lastOnlineMs > 0">
-                                        [[ IntlUtil.formatDate(app.lastOnlineMs) ]]
-                                    </template>
-                                    <template v-else>
-                                        <span>-</span>
-                                    </template>
-                                </a-descriptions-item>
-                                <a-descriptions-item label='{{ i18n "subscription.expiry" }}'>
-                                    <div class="subscription-traffic">
-                                        <span v-if="validityEnd">[[ remainingDays ]] {{ i18n "day" }}</span>
-                                        <span v-else>∞</span>
-                                        <a-progress :percent="validityPercent ?? 0" :aria-hidden="validityPercent === null"
-                                            :show-info="false" stroke-color="#1677b8"></a-progress>
-                                        <span>[[ validityEnd ? IntlUtil.formatDate(validityEnd) : '∞' ]]</span>
-                                    </div>
+                                    [[ lastActivity ]]
                                 </a-descriptions-item>
                                 {{ end }}
                             </a-descriptions>
                         </a-form-item>
+                        {{ if not .wireguard }}
+                        <a-form-item>
+                            <div class="subscription-actions">
+                                <a-button icon="copy" @click="copy(app.subUrl)">{{ i18n "copy" }} · {{ i18n "subscription.title" }}</a-button>
+                                <a-button v-if="app.subJsonUrl" icon="copy" @click="copy(app.subJsonUrl)">JSON</a-button>
+                                <a-button v-if="app.subClashUrl" icon="copy" @click="copy(app.subClashUrl)">Clash / Mihomo</a-button>
+                            </div>
+                        </a-form-item>
+                        {{ end }}
                     </a-form>
-
-                    {{ range $index, $entry := .configs }}
-                    <section class="subscription-config" data-config-index="{{ $index }}">
-                        <h3 dir="auto">
-                            <span v-pre>{{ $entry.Protocol }} · {{ $entry.Port }}{{ with $entry.Name }} · {{ . }}{{ end }}</span>
-                        </h3>
-                        <canvas class="subscription-config-qr" role="img" aria-label="QR {{ $entry.Protocol }}"></canvas>
-                        <div class="subscription-actions">
-                            <a-button icon="copy" @click="exportConfigQR($event, true)">{{ i18n "qrImage.copy" }}</a-button>
-                            <a-button icon="download" @click="exportConfigQR($event, false)">{{ i18n "qrImage.download" }}</a-button>
-                            {{ if $entry.WireGuard }}
-                            <a-button icon="download" href="./{{ $entry.WireGuard.Token }}?download=1">{{ i18n "wireguardPeers.downloadConfig" }}</a-button>
-                            {{ end }}
-                            <a-button icon="copy" @click="copyConfig">{{ i18n "wireguardPeers.copyConfig" }}</a-button>
-                        </div>
-                        <pre class="subscription-config-value" v-pre dir="ltr">{{ if $entry.WireGuard }}{{ $entry.WireGuard.Config }}{{ else }}{{ $entry.Link }}{{ end }}</pre>
-                    </section>
-                    {{ end }}
 
                     {{ if not .wireguard }}
                     <a-form layout="vertical">
@@ -271,19 +313,19 @@
 
 <!-- Bootstrap data for external JS -->
 <template id="subscription-data" data-sid="{{ .sId }}" data-sub-url="{{ .subUrl }}" data-subjson-url="{{ .subJsonUrl }}" data-subclash-url="{{ .subClashUrl }}"
-    data-copied='{{ i18n "copied" }}' data-qr-copy-failed='{{ i18n "qrImage.copyFailed" }}' data-qr-download-failed='{{ i18n "qrImage.downloadFailed" }}'
-    data-download="{{ .download }}" data-upload="{{ .upload }}" data-used="{{ .used }}" data-total="{{ .total }}"
+    data-copied='{{ i18n "copied" }}' data-copy-failed='{{ i18n "somethingWentWrong" }}'
+    data-qr-copy-failed='{{ i18n "qrImage.copyFailed" }}' data-qr-download-failed='{{ i18n "qrImage.downloadFailed" }}'
+    data-download="{{ .download }}" data-upload="{{ .upload }}" data-total="{{ .total }}"
     data-remained="{{ .remained }}" data-expire="{{ .expire }}" data-lastonline="{{ .lastOnline }}"
     data-downloadbyte="{{ .downloadByte }}" data-uploadbyte="{{ .uploadByte }}" data-totalbyte="{{ .totalByte }}"
     {{ if and .wireguard (not .wireguard.Account) }}
     data-validity-start="{{ .wireguard.ValidityStart }}" data-wireguard-days="{{ with .wireguard.Plan }}{{ .Days }}{{ end }}"
     {{ else }}
     data-validity-start="{{ .validityStart }}"
-    {{ end }}
-    data-datepicker="{{ .datepicker }}"></template>
+    {{ end }}></template>
 
 
 {{template "component/aThemeSwitch" .}}
-<script src="{{ .base_path }}assets/js/subscription.js?{{ .cur_ver }}&amp;rev=inbound-configs"></script>
+<script src="{{ .base_path }}assets/js/subscription.js?{{ .cur_ver }}&amp;rev=remaining"></script>
 
 {{ template "page/body_end" .}}

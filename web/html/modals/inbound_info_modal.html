@@ -381,11 +381,20 @@
           </td>
           <td>
             <template v-if="infoModal.clientSettings.expiryTime > 0">
-              <a-tag
-                :color="ColorUtils.usageColor(new Date().getTime(), app.expireDiff, infoModal.clientSettings.expiryTime)">
-                [[ IntlUtil.formatDate(infoModal.clientSettings.expiryTime)
-                ]]
-              </a-tag>
+              <div style="width: 160px; max-width: 100%; margin-inline: auto; text-align: start">
+                <div style="display: flex; justify-content: space-between; gap: 8px">
+                  <span>[[ validityStart > 0 ? IntlUtil.formatShortDate(validityStart) : '—' ]]</span>
+                  <span>[[ IntlUtil.formatShortDate(infoModal.clientSettings.expiryTime) ]]</span>
+                </div>
+                <div>
+                  <a-progress :percent="validityPercent ?? 0" :aria-hidden="validityPercent === null"
+                    :show-info="false" stroke-color="#1677b8" stroke-linecap="square"></a-progress>
+                  <div style="position: relative; display: flex; justify-content: center; width: 0; white-space: nowrap; transition: inset-inline-start .4s cubic-bezier(.08,.82,.17,1); font-weight: 600"
+                    :style="{ insetInlineStart: (validityPercent ?? 0) + '%' }">
+                    [[ IntlUtil.formatNumber(remainingDays) ]] {{ i18n "day" }}
+                  </div>
+                </div>
+              </div>
             </template>
             <a-tag v-else-if="infoModal.clientSettings.expiryTime < 0" color="green">[[
               infoModal.clientSettings.expiryTime /
@@ -760,6 +769,7 @@
     data: {
       infoModal,
       refreshing: false,
+      validityNow: Date.now(),
       get dbInbound() {
         return this.infoModal.dbInbound;
       },
@@ -795,6 +805,29 @@
         const expired = hasExpiry && now >= expiryTime;
 
         return expired || exhausted;
+      },
+    },
+    mounted() {
+      this.validityClock = setInterval(() => { this.validityNow = Date.now(); }, 60000);
+    },
+    beforeDestroy() {
+      clearInterval(this.validityClock);
+    },
+    computed: {
+      validityStart() {
+        return this.infoModal.clientStats?.validityStart || this.infoModal.clientSettings?.created_at || 0;
+      },
+      remainingValidity() {
+        return Math.max(0, (this.infoModal.clientSettings?.expiryTime || 0) - this.validityNow);
+      },
+      remainingDays() {
+        return Math.ceil(this.remainingValidity / 86400000);
+      },
+      validityPercent() {
+        const duration = this.infoModal.clientSettings?.expiryTime - this.validityStart;
+        return this.validityStart > 0 && duration > 0
+          ? Math.min(100, this.remainingValidity / duration * 100)
+          : null;
       },
     },
     methods: {

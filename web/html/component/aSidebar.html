@@ -44,19 +44,17 @@
         data() {
             return {
                 tabs: [
-                    {{ if .is_superuser }}
                     {
                         key: '{{ .base_path }}panel/',
-                        icon: 'dashboard',
-                        title: '{{ i18n "menu.dashboard"}}'
-                    },
-                    {{ end }}
-                    {
-                        key: '{{ .base_path }}panel/inbounds',
                         icon: 'user',
                         title: '{{ i18n "menu.inbounds"}}'
                     },
                     {{ if .is_superuser }}
+                    {
+                        key: '{{ .base_path }}panel/monitor',
+                        icon: 'dashboard',
+                        title: '{{ i18n "menu.monitor" }}'
+                    },
                     {
                         key: '{{ .base_path }}panel/settings',
                         icon: 'setting',

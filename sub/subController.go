@@ -190,8 +190,11 @@ func subscriptionAssetPath(c *gin.Context, subID string) string {
 }
 
 func renderSubscriptionPage(c *gin.Context, page PageData, extra gin.H) {
+	c.Header("Content-Language", "fa")
 	data := gin.H{
 		"title":         "subscription.title",
+		"htmlLang":      "fa",
+		"htmlDir":       "rtl",
 		"cur_ver":       config.GetVersion(),
 		"host":          page.Host,
 		"base_path":     page.BasePath,
@@ -199,12 +202,10 @@ func renderSubscriptionPage(c *gin.Context, page PageData, extra gin.H) {
 		"download":      page.Download,
 		"upload":        page.Upload,
 		"total":         page.Total,
-		"used":          page.Used,
 		"remained":      page.Remained,
 		"expire":        page.Expire,
 		"validityStart": page.ValidityStart,
 		"lastOnline":    page.LastOnline,
-		"datepicker":    page.Datepicker,
 		"downloadByte":  page.DownloadByte,
 		"uploadByte":    page.UploadByte,
 		"totalByte":     page.TotalByte,

@@ -242,6 +242,14 @@ func (s *InboundService) checkEmailExistForInbound(inbound *model.Inbound) (stri
 // then saves the inbound to the database and optionally adds it to the running Xray instance.
 // Returns the created inbound, whether Xray needs restart, and any error.
 func (s *InboundService) AddInbound(inbound *model.Inbound) (*model.Inbound, bool, error) {
+	return s.addInbound(inbound, 1)
+}
+
+func (s *InboundService) ImportInbound(inbound *model.Inbound) (*model.Inbound, bool, error) {
+	return s.addInbound(inbound, 0)
+}
+
+func (s *InboundService) addInbound(inbound *model.Inbound, initialDebt int) (*model.Inbound, bool, error) {
 	if err := validateWireGuardInbound(inbound); err != nil {
 		return inbound, false, err
 	}
@@ -312,25 +320,44 @@ func (s *InboundService) AddInbound(inbound *model.Inbound) (*model.Inbound, boo
 		}
 	}
 
-	db := database.GetDB()
-	tx := db.Begin()
-	defer func() {
-		if err == nil {
-			tx.Commit()
-		} else {
-			tx.Rollback()
+	importedStats := make(map[string]xray.ClientTraffic, len(inbound.ClientStats))
+	for _, stats := range inbound.ClientStats {
+		importedStats[strings.ToLower(stats.Email)] = stats
+	}
+	savedStats := make([]xray.ClientTraffic, 0, len(clients))
+	err = database.GetDB().Transaction(func(tx *gorm.DB) error {
+		if err := tx.Omit("ClientStats").Create(inbound).Error; err != nil {
+			return err
 		}
-	}()
-
-	err = tx.Save(inbound).Error
-	if err == nil {
-		if len(inbound.ClientStats) == 0 {
-			for _, client := range clients {
-				s.AddClientStat(tx, inbound.Id, &client)
+		for _, client := range clients {
+			stats, ok := importedStats[strings.ToLower(client.Email)]
+			if !ok {
+				if err := s.addClientStat(tx, inbound.Id, &client, initialDebt); err != nil {
+					return err
+				}
+				continue
 			}
+			stats.Id = 0
+			stats.InboundId = inbound.Id
+			stats.Email = client.Email
+			stats.CreatorAdminID = 0
+			stats.SharedClientID = ""
+			stats.DebtPeriods = max(0, stats.DebtPeriods)
+			if err := tx.Create(&stats).Error; err != nil {
+				return err
+			}
+			savedStats = append(savedStats, stats)
 		}
-	} else {
+		return nil
+	})
+	if err != nil {
 		return inbound, false, err
+	}
+	inbound.ClientStats = savedStats
+
+	if inbound.Enable && len(savedStats) > 0 {
+		// Apply the restored quotas and disabled clients through full config generation.
+		return inbound, true, nil
 	}
 
 	needRestart := false
@@ -1238,10 +1265,12 @@ func (s *InboundService) adjustTraffics(tx *gorm.DB, dbClientTraffics []*xray.Cl
 					for traffic_index := range dbClientTraffics {
 						if dbClientTraffics[traffic_index].ExpiryTime < 0 && c["email"] == dbClientTraffics[traffic_index].Email {
 							oldExpiryTime := c["expiryTime"].(float64)
-							newExpiryTime := (time.Now().Unix() * 1000) - int64(oldExpiryTime)
+							start := time.Now().UnixMilli()
+							newExpiryTime := start - int64(oldExpiryTime)
 							c["expiryTime"] = newExpiryTime
 							c["updated_at"] = time.Now().Unix() * 1000
 							dbClientTraffics[traffic_index].ExpiryTime = newExpiryTime
+							dbClientTraffics[traffic_index].ValidityStart = start
 							break
 						}
 					}
@@ -1310,12 +1339,13 @@ func (s *InboundService) autoRenewClients(tx *gorm.DB) (bool, int64, error) {
 			c := clients[client_index].(map[string]any)
 			for traffic_index, traffic := range traffics {
 				if traffic.Email == c["email"].(string) {
-					newExpiryTime := traffic.ExpiryTime
-					for newExpiryTime < now {
-						newExpiryTime += (int64(traffic.Reset) * 86400000)
-					}
+					period := int64(traffic.Reset) * 86400000
+					start := traffic.ExpiryTime + (now-traffic.ExpiryTime)/period*period
+					newExpiryTime := start + period
 					c["expiryTime"] = newExpiryTime
 					traffics[traffic_index].ExpiryTime = newExpiryTime
+					traffics[traffic_index].ValidityStart = start
+					traffics[traffic_index].DebtPeriods++
 					traffics[traffic_index].Down = 0
 					traffics[traffic_index].Up = 0
 					if !traffic.Enable {
@@ -1471,7 +1501,11 @@ func (s *InboundService) MigrationRemoveOrphanedTraffics() {
 }
 
 func (s *InboundService) AddClientStat(tx *gorm.DB, inboundId int, client *model.Client, creatorAdminID ...int) error {
-	clientTraffic := xray.ClientTraffic{}
+	return s.addClientStat(tx, inboundId, client, 1, creatorAdminID...)
+}
+
+func (s *InboundService) addClientStat(tx *gorm.DB, inboundId int, client *model.Client, debtPeriods int, creatorAdminID ...int) error {
+	clientTraffic := xray.ClientTraffic{DebtPeriods: debtPeriods}
 	if len(creatorAdminID) > 0 {
 		clientTraffic.CreatorAdminID = creatorAdminID[0]
 	}
@@ -1497,6 +1531,10 @@ func (s *InboundService) UpdateClientStat(tx *gorm.DB, email string, client *mod
 			"total":       client.TotalGB,
 			"expiry_time": client.ExpiryTime,
 			"reset":       client.Reset,
+			"validity_start": gorm.Expr(
+				"CASE WHEN ? <= 0 THEN 0 WHEN ? > expiry_time THEN ? ELSE validity_start END",
+				client.ExpiryTime, client.ExpiryTime, time.Now().UnixMilli(),
+			),
 		})
 	err := result.Error
 	return err
@@ -2003,12 +2041,9 @@ func (s *InboundService) ResetClientTraffic(id int, clientEmail string) (bool, e
 		}
 	}
 
-	traffic.Up = 0
-	traffic.Down = 0
-	traffic.Enable = true
-
-	db := database.GetDB()
-	err = db.Save(traffic).Error
+	err = database.GetDB().Model(traffic).Updates(map[string]any{
+		"up": 0, "down": 0, "enable": true,
+	}).Error
 	if err != nil {
 		return false, err
 	}
@@ -2484,7 +2519,7 @@ func (s *InboundService) MigrationRequirements() {
 				var count int64
 				tx.Model(xray.ClientTraffic{}).Where("email = ?", modelClient.Email).Count(&count)
 				if count == 0 {
-					s.AddClientStat(tx, inbounds[inbound_index].Id, &modelClient)
+					s.addClientStat(tx, inbounds[inbound_index].Id, &modelClient, 0)
 				}
 			}
 		}

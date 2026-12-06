@@ -26,7 +26,6 @@ type SubService struct {
 	address        string
 	showInfo       bool
 	remarkModel    string
-	datepicker     string
 	inboundService service.InboundService
 	settingService service.SettingService
 }
@@ -41,14 +40,22 @@ func NewSubService(showInfo bool, remarkModel string) *SubService {
 
 type subscriptionEntry struct {
 	Link, Name, Protocol string
+	Username             string
+	ExpiryTime           int64
 	Port                 int
 	WireGuard            *service.WireGuardSubscriptionInfo
 }
 
 func wireGuardSubscriptionEntry(info *service.WireGuardSubscriptionInfo) subscriptionEntry {
-	return subscriptionEntry{
-		Link: info.Link, Name: info.InboundName, Protocol: "WireGuard", Port: info.Port, WireGuard: info,
+	entry := subscriptionEntry{
+		Link: info.Link, Name: info.InboundName, Protocol: "WireGuard", Port: info.Port, WireGuard: info, Username: info.Name,
 	}
+	if info.Account != nil {
+		entry.ExpiryTime = info.Account.ExpiryTime
+	} else if info.Plan != nil && info.Plan.Days > 0 && info.ValidityStart > 0 {
+		entry.ExpiryTime = info.ValidityStart + int64(info.Plan.Days)*86400000
+	}
+	return entry
 }
 
 func (s SubService) getSubs(subId string, host string) ([]subscriptionEntry, int64, xray.ClientTraffic, error) {
@@ -62,10 +69,6 @@ func (s SubService) getSubs(subId string, host string) ([]subscriptionEntry, int
 		return nil, 0, traffic, err
 	}
 
-	s.datepicker, err = s.settingService.GetDatepicker()
-	if err != nil {
-		s.datepicker = "gregorian"
-	}
 	for _, inbound := range inbounds {
 		clients, err := s.inboundService.GetClients(inbound)
 		if err != nil {
@@ -84,14 +87,21 @@ func (s SubService) getSubs(subId string, host string) ([]subscriptionEntry, int
 		}
 		for _, client := range clients {
 			if client.Enable && client.SubID == subId {
+				ct := s.getClientTraffics(inbound.ClientStats, client.Email)
 				link := s.getLink(inbound, client.Email)
 				if link != "" {
+					expiryTime := ct.ExpiryTime
+					if ct.Email == "" {
+						expiryTime = client.ExpiryTime
+					}
 					result = append(result, subscriptionEntry{
 						Link: link, Name: inbound.Remark, Protocol: strings.ToUpper(string(inbound.Protocol)), Port: inbound.Port,
+						Username: client.Email, ExpiryTime: expiryTime,
 					})
 				}
-				ct := s.getClientTraffics(inbound.ClientStats, client.Email)
-				ct.ValidityStart = client.CreatedAt
+				if ct.ValidityStart == 0 {
+					ct.ValidityStart = client.CreatedAt
+				}
 				clientTraffics = append(clientTraffics, ct)
 				if ct.LastOnline > lastOnline {
 					lastOnline = ct.LastOnline
@@ -1239,12 +1249,10 @@ type PageData struct {
 	Download      string
 	Upload        string
 	Total         string
-	Used          string
 	Remained      string
 	Expire        int64
 	ValidityStart int64
 	LastOnline    int64
-	Datepicker    string
 	DownloadByte  int64
 	UploadByte    int64
 	TotalByte     int64
@@ -1368,17 +1376,11 @@ func (s *SubService) BuildPageData(subId string, hostHeader string, traffic xray
 	download := common.FormatTraffic(traffic.Down)
 	upload := common.FormatTraffic(traffic.Up)
 	total := "∞"
-	used := common.FormatTraffic(traffic.Up + traffic.Down)
 	remained := ""
 	if traffic.Total > 0 {
 		total = common.FormatTraffic(traffic.Total)
 		left := max(traffic.Total-(traffic.Up+traffic.Down), 0)
 		remained = common.FormatTraffic(left)
-	}
-
-	datepicker := s.datepicker
-	if datepicker == "" {
-		datepicker = "gregorian"
 	}
 
 	return PageData{
@@ -1388,12 +1390,10 @@ func (s *SubService) BuildPageData(subId string, hostHeader string, traffic xray
 		Download:      download,
 		Upload:        upload,
 		Total:         total,
-		Used:          used,
 		Remained:      remained,
 		Expire:        traffic.ExpiryTime / 1000,
 		ValidityStart: traffic.ValidityStart,
 		LastOnline:    lastOnline,
-		Datepicker:    datepicker,
 		DownloadByte:  traffic.Down,
 		UploadByte:    traffic.Up,
 		TotalByte:     traffic.Total,

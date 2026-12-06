@@ -25,14 +25,17 @@ func (a *XUIController) initRouter(g *gin.RouterGroup) {
 	g = g.Group("/panel")
 	g.Use(a.checkLogin)
 
-	g.GET("/", func(c *gin.Context) {
+	g.GET("/", a.inbounds)
+	g.GET("/inbounds", func(c *gin.Context) {
+		c.Redirect(302, c.GetString("base_path")+"panel/")
+	})
+	g.GET("/monitor", func(c *gin.Context) {
 		if !session.GetLoginUser(c).IsSuperuser {
-			c.Redirect(302, c.GetString("base_path")+"panel/inbounds")
+			c.Redirect(302, c.GetString("base_path")+"panel/")
 			return
 		}
 		a.index(c)
 	})
-	g.GET("/inbounds", a.inbounds)
 	g.GET("/settings", requireSuperuser, a.settings)
 	g.GET("/xray", requireSuperuser, a.xraySettings)
 
@@ -42,7 +45,7 @@ func (a *XUIController) initRouter(g *gin.RouterGroup) {
 
 // index renders the main panel index page.
 func (a *XUIController) index(c *gin.Context) {
-	html(c, "index.html", "pages.index.title", nil)
+	html(c, "index.html", "menu.monitor", nil)
 }
 
 // inbounds renders the inbounds management page.

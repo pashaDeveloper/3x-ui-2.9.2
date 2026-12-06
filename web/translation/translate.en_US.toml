@@ -89,6 +89,7 @@
 "noExpiry" = "No expiry"
 
 [menu]
+"monitor" = "Monitor"
 "theme" = "Theme"
 "dark" = "Dark"
 "ultraDark" = "Ultra Dark"
@@ -926,4 +927,17 @@ copy = "Copy image"
 download = "Download image"
 copyFailed = "Could not copy the image. You can download it instead."
 downloadFailed = "Could not download the image."
+
+[clientDebt]
+renew = "Renew and reset usage"
+renewDuration = "Period starting today:"
+renewConfirm = "Current usage will reset and one period will be added to the balance."
+renewed = "Client renewed"
+payment = "Record payment"
+paidPeriods = "Paid periods"
+of = "of"
+remaining = "Periods still owed"
+debtors = "Clients with debt"
+settled = "Payment recorded"
+changed = "The renewal date or balance changed. Review the current values and try again."
 

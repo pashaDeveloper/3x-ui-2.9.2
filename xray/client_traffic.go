@@ -19,5 +19,6 @@ type ClientTraffic struct {
 	Total            int64  `json:"total" form:"total"`
 	Reset            int    `json:"reset" form:"reset" gorm:"default:0"`
 	LastOnline       int64  `json:"lastOnline" form:"lastOnline" gorm:"default:0"`
-	ValidityStart    int64  `json:"validityStart,omitempty" gorm:"-"`
+	ValidityStart    int64  `json:"validityStart,omitempty" gorm:"not null;default:0"`
+	DebtPeriods      int    `json:"debtPeriods,omitempty" gorm:"not null;default:0"`
 }

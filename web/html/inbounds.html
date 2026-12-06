@@ -7,6 +7,25 @@
   <a-sidebar></a-sidebar>
   <a-layout id="content-layout">
     <a-layout-content>
+      <div style="display: flex; align-items: center; gap: 12px; margin-bottom: 12px">
+        <a-input v-if="!enableFilter" v-model="searchKey" size="large" allow-clear
+          placeholder='{{ i18n "search" }}' aria-label='{{ i18n "search" }}'
+          style="flex: 1; min-width: 0" :autofocus="!isMobile">
+          <a-icon slot="prefix" type="search"></a-icon>
+        </a-input>
+        <a-radio-group v-else v-model="filterBy" @change="filterInbounds" button-style="solid"
+          :size="isMobile ? 'small' : ''" style="flex: 1; min-width: 0">
+          <a-radio-button value>{{ i18n "none" }}</a-radio-button>
+          <a-radio-button value="deactive">{{ i18n "disabled" }}</a-radio-button>
+          <a-radio-button value="depleted">{{ i18n "depleted" }}</a-radio-button>
+          <a-radio-button value="expiring">{{ i18n "depletingSoon" }}</a-radio-button>
+          <a-radio-button value="online">{{ i18n "online" }}</a-radio-button>
+        </a-radio-group>
+        <a-switch v-model="enableFilter" @change="toggleFilter" style="flex: none">
+          <a-icon slot="checkedChildren" type="search"></a-icon>
+          <a-icon slot="unCheckedChildren" type="filter"></a-icon>
+        </a-switch>
+      </div>
       <a-card v-if="myAccount" size="small" style="margin-bottom:12px">
         <a-space wrap>
           <strong>[[ myAccount.username ]]</strong>
@@ -217,32 +236,6 @@
                   </a-button-group>
                 </template>
                 <a-space direction="vertical">
-                  <div
-                    :style="isMobile ? {} : { display: 'flex', alignItems: 'center', justifyContent: 'flex-start' }">
-                    <a-switch v-model="enableFilter"
-                      :style="isMobile ? { marginBottom: '.5rem', display: 'flex' } : { marginRight: '.5rem' }"
-                      @change="toggleFilter">
-                      <a-icon slot="checkedChildren" type="search"></a-icon>
-                      <a-icon slot="unCheckedChildren" type="filter"></a-icon>
-                    </a-switch>
-                    <a-input v-if="!enableFilter" v-model.lazy="searchKey"
-                      placeholder='{{ i18n "search" }}' autofocus
-                      :style="{ maxWidth: '300px' }"
-                      :size="isMobile ? 'small' : ''"></a-input>
-                    <a-radio-group v-if="enableFilter" v-model="filterBy"
-                      @change="filterInbounds" button-style="solid"
-                      :size="isMobile ? 'small' : ''">
-                      <a-radio-button value>{{ i18n "none" }}</a-radio-button>
-                      <a-radio-button value="deactive">{{ i18n "disabled"
-                        }}</a-radio-button>
-                      <a-radio-button value="depleted">{{ i18n "depleted"
-                        }}</a-radio-button>
-                      <a-radio-button value="expiring">{{ i18n "depletingSoon"
-                        }}</a-radio-button>
-                      <a-radio-button value="online">{{ i18n "online"
-                        }}</a-radio-button>
-                    </a-radio-group>
-                  </div>
                   <a-table :columns="isMobile ? mobileColumns : columns"
                     :row-key="dbInbound => dbInbound.id"
                     :data-source="searchedInbounds"
@@ -360,6 +353,7 @@
                       <template v-if="clientCount[dbInbound.id]">
                         <a-tag :style="{ margin: '0' }" color="green">[[
                           clientCount[dbInbound.id].clients ]]</a-tag>
+                        {{ template "component/clientDebtCount" . }}
                         <a-popover title='{{ i18n "disabled" }}'
                           :overlay-class-name="themeSwitcher.currentTheme">
                           <template slot="content">
@@ -499,11 +493,6 @@
                         </a-tag>
                       </a-popover>
                     </template>
-                    <template slot="allTimeInbound"
-                      slot-scope="text, dbInbound">
-                      <a-tag>[[ SizeFormatter.sizeFormat(dbInbound.allTime || 0)
-                        ]]</a-tag>
-                    </template>
                     <template slot="enable" slot-scope="text, dbInbound">
                       <a-switch v-model="dbInbound.enable"
                         {{ if .managed_clients_only }} disabled {{ end }}
@@ -567,6 +556,7 @@
                                 <a-tag :style="{ margin: '0' }" color="blue">[[
                                   clientCount[dbInbound.id].clients
                                   ]]</a-tag>
+                                {{ template "component/clientDebtCount" . }}
                                 <a-popover title='{{ i18n "disabled" }}'
                                   :overlay-class-name="themeSwitcher.currentTheme">
                                   <template slot="content">
@@ -849,7 +839,6 @@
                               : peer.plan ? peer.plan.volumeGB + ' GB' : '∞' ]]</span>
                           </div>
                         </template>
-                        <template slot="allTime"><a-tag>—</a-tag></template>
                         <template slot="expiryTime" slot-scope="text, peer">
                           <div class="tr-table-box">
                             <span class="tr-table-rt">[[ wireguardValidity(record, peer).remaining ]]</span>
@@ -888,6 +877,23 @@
       </a-spin>
     </a-layout-content>
   </a-layout>
+  <a-modal :visible="!!debtPayment" title='{{ i18n "clientDebt.payment" }}'
+      :confirm-loading="debtSaving" :mask-closable="false"
+      :ok-button-props="{ props: { disabled: !validDebtPayment } }"
+      ok-text='{{ i18n "save" }}' cancel-text='{{ i18n "cancel" }}'
+      @ok="submitDebtPayment" @cancel="!debtSaving && (debtPayment = null)">
+    <a-form v-if="debtPayment" layout="vertical">
+      <a-form-item label='{{ i18n "username" }}'><bdi>[[ debtPayment.email ]]</bdi></a-form-item>
+      <a-form-item label='{{ i18n "clientDebt.paidPeriods" }}'>
+        <a-space>
+          <a-input-number v-model="debtPayment.paid" :min="1" :max="debtPayment.owed"
+            :precision="0" :disabled="debtSaving"></a-input-number>
+          <span>{{ i18n "clientDebt.of" }} [[ debtPayment.owed ]]</span>
+        </a-space>
+      </a-form-item>
+      <span>{{ i18n "clientDebt.remaining" }} [[ debtPayment.owed - (debtPayment.paid || 0) ]]</span>
+    </a-form>
+  </a-modal>
   <a-modal :visible="sharedClientVisible" title='{{ i18n "pages.client.add" }}'
       :confirm-loading="sharedClientSaving" :mask-closable="false"
       @ok="submitSharedClient" @cancel="!sharedClientSaving && (sharedClientVisible = false)">
@@ -1051,11 +1057,6 @@
     width: 90,
     scopedSlots: { customRender: 'traffic' },
   }, {
-    title: '{{ i18n "pages.inbounds.allTimeTraffic" }}',
-    align: 'center',
-    width: 60,
-    scopedSlots: { customRender: 'allTimeInbound' },
-  }, {
     title: '{{ i18n "pages.inbounds.expireDate" }}',
     align: 'center',
     width: 40,
@@ -1091,8 +1092,7 @@
     { title: '{{ i18n "online" }}', width: 32, scopedSlots: { customRender: 'online' } },
     { title: '{{ i18n "pages.inbounds.client" }}', width: 80, scopedSlots: { customRender: 'client' } },
     { title: '{{ i18n "pages.inbounds.traffic" }}', width: 80, align: 'center', scopedSlots: { customRender: 'traffic' } },
-    { title: '{{ i18n "pages.inbounds.allTimeTraffic" }}', width: 60, align: 'center', scopedSlots: { customRender: 'allTime' } },
-    { title: '{{ i18n "pages.inbounds.expireDate" }}', width: 80, align: 'center', scopedSlots: { customRender: 'expiryTime' } },
+    { title: '{{ i18n "pages.client.expireDays" }}', width: 100, align: 'center', scopedSlots: { customRender: 'expiryTime' } },
   ];
 
   const innerMobileColumns = [
@@ -1133,6 +1133,9 @@
       defaultCert: '',
       defaultKey: '',
       clientCount: [],
+      validityNow: Date.now(),
+      debtPayment: null,
+      debtSaving: false,
       onlineClients: [],
       lastOnlineMap: {},
       isRefreshEnabled: localStorage.getItem("isRefreshEnabled") === "true" ? true : false,
@@ -1456,7 +1459,7 @@
           this.inbounds.push(to_inbound);
           this.dbInbounds.push(dbInbound);
           if (dbInbound.isWireguard ||
-              [Protocols.VMESS, Protocols.VLESS, Protocols.TROJAN, Protocols.SHADOWSOCKS].includes(inbound.protocol)) {
+              [Protocols.VMESS, Protocols.VLESS, Protocols.TROJAN, Protocols.SHADOWSOCKS, Protocols.HYSTERIA].includes(inbound.protocol)) {
             if (dbInbound.isSS && (!to_inbound.isSSMultiUser)) {
               continue;
             }
@@ -1527,6 +1530,7 @@
           expiring: expiring,
           online: online,
           comments: comments,
+          debtors: (clientStats || []).filter(stats => stats.debtPeriods > 0 && !stats.sharedClientId),
         };
       },
 
@@ -2023,6 +2027,59 @@
         const inbound = dbInbound.toInbound();
         return inbound && inbound.clients ? inbound.clients : null;
       },
+      canRenewClient(inbound, email) {
+        const stats = this.getClientStats(inbound, email);
+        return !!stats && !stats.sharedClientId;
+      },
+      clientDebt(inbound, email) {
+        const stats = this.getClientStats(inbound, email);
+        return stats && !stats.sharedClientId ? stats.debtPeriods || 0 : 0;
+      },
+      debtColor(periods) {
+        return periods === 1 ? '#d99b00' : periods === 2 ? '#cf2433' : '#000';
+      },
+      renewClient(inbound, email) {
+        const stats = this.getClientStats(inbound, email);
+        if (!stats || stats.sharedClientId) return;
+        const expectedStart = stats.validityStart || 0;
+        const days = expectedStart > 0 && stats.expiryTime > expectedStart
+          ? Math.ceil((stats.expiryTime - expectedStart) / 86400000)
+          : 30;
+        this.$confirm({
+          title: '{{ i18n "clientDebt.renew" }} · ' + email,
+          content: '{{ i18n "clientDebt.renewDuration" }} ' + days + ' {{ i18n "day" }}. {{ i18n "clientDebt.renewConfirm" }}',
+          class: themeSwitcher.currentTheme,
+          okText: '{{ i18n "confirm" }}',
+          cancelText: '{{ i18n "cancel" }}',
+          onOk: async () => {
+            await HttpUtil.post('/panel/api/inbounds/' + inbound.id + '/renewClient/' + encodeURIComponent(email), { expectedStart });
+            await this.getDBInbounds();
+          },
+        });
+      },
+      openDebtPayment(inbound, email) {
+        const owed = this.clientDebt(inbound, email);
+        if (owed > 0) this.debtPayment = { inboundId: inbound.id, email, owed, paid: null };
+      },
+      async submitDebtPayment() {
+        if (!this.validDebtPayment) return;
+        const { inboundId, email, owed, paid } = this.debtPayment;
+        this.debtSaving = true;
+        try {
+          const result = await HttpUtil.post('/panel/api/inbounds/' + inboundId + '/settleClientDebt/' + encodeURIComponent(email), { owed, paid });
+          if (result.success) this.debtPayment = null;
+          await this.getDBInbounds();
+          if (this.debtPayment) {
+            const inbound = this.dbInbounds.find(row => row.id === inboundId);
+            const currentOwed = inbound ? this.clientDebt(inbound, email) : 0;
+            if (currentOwed !== owed) {
+              this.debtPayment = currentOwed > 0 ? { inboundId, email, owed: currentOwed, paid: null } : null;
+            }
+          }
+        } finally {
+          this.debtSaving = false;
+        }
+      },
       resetClientTraffic(client, dbInboundId, confirmation = true) {
         if (confirmation) {
           this.$confirm({
@@ -2097,12 +2154,6 @@
         let clientStats = this.getClientStats(dbInbound, email);
         return clientStats ? clientStats.up + clientStats.down : 0;
       },
-      getAllTimeClient(dbInbound, email) {
-        if (!email || email.length == 0) return 0;
-        let clientStats = this.getClientStats(dbInbound, email);
-        if (!clientStats) return 0;
-        return clientStats.allTime || (clientStats.up + clientStats.down);
-      },
       getRemStats(dbInbound, email) {
         if (!email || email.length == 0) return 0;
         let clientStats = this.getClientStats(dbInbound, email);
@@ -2121,9 +2172,20 @@
         if (clientStats.total == 0) return 100;
         return Math.max(0, Math.min(100, 100 * (1 - (clientStats.down + clientStats.up) / clientStats.total)));
       },
-      expireProgress(expTime, reset) {
-        const remaining = expTime < 0 ? -expTime : expTime - Date.now();
-        return Math.max(0, Math.min(100, 100 * remaining / (reset * 86400000)));
+      clientValidity(inbound, client) {
+        const stats = this.getClientStats(inbound, client.email);
+        const expiry = stats?.expiryTime ?? client.expiryTime ?? 0;
+        const start = stats?.validityStart || client.created_at || 0;
+        const day = 86400000;
+        if (expiry === 0) return { expiry, remaining: '∞', percent: 100 };
+        if (expiry < 0) return { expiry, remaining: Math.ceil(-expiry / day), percent: 100 };
+        const remaining = Math.max(0, expiry - this.validityNow);
+        const duration = start > 0 ? expiry - start : 0;
+        return {
+          expiry,
+          remaining: Math.ceil(remaining / day),
+          percent: duration > 0 ? Math.min(100, 100 * remaining / duration) : 0,
+        };
       },
       statsExpColor(dbInbound, email) {
         if (!email || email.length == 0) return '#7a316f';
@@ -2167,14 +2229,7 @@
         return this.lastOnlineMap[email] || null
       },
       formatLastOnline(email) {
-        const ts = this.getLastOnline(email)
-        if (!ts) return '-'
-        // Check if IntlUtil is available (may not be loaded yet)
-        if (typeof IntlUtil !== 'undefined' && IntlUtil.formatDate) {
-          return IntlUtil.formatDate(ts)
-        }
-        // Fallback to simple date formatting if IntlUtil is not available
-        return new Date(ts).toLocaleString()
+        return IntlUtil.formatActivityTime(this.getLastOnline(email));
       },
       isRemovable(dbInboundId) {
         return this.getInboundClients(this.dbInbounds.find(row => row.id === dbInboundId)).length > 1;
@@ -2295,10 +2350,14 @@
     },
     watch: {
       searchKey: Utils.debounce(function (newVal) {
-        this.searchInbounds(newVal);
+        if (!this.enableFilter) this.searchInbounds(newVal);
       }, 500)
     },
+    beforeDestroy() {
+      clearInterval(this.validityTicker);
+    },
     mounted() {
+      this.validityTicker = setInterval(() => { this.validityNow = Date.now(); }, 60000);
       if (window.location.protocol !== "https:") {
         this.showAlert = true;
       }
@@ -2406,6 +2465,11 @@
       }
     },
     computed: {
+      validDebtPayment() {
+        const payment = this.debtPayment;
+        return !this.debtSaving && !!payment && Number.isInteger(payment.paid) &&
+          payment.paid > 0 && payment.paid <= payment.owed;
+      },
       sharedClientPresetKey() {
         const {volumeGB, days} = this.sharedClientForm;
         const preset = this.clientPresets.find(plan => plan.volumeGB === volumeGB && plan.days === days);

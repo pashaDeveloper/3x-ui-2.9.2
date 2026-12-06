@@ -187,14 +187,11 @@ func (s *Server) initRouter() (*gin.Engine, error) {
 		SubRoutingRules = ""
 	}
 
-	// set per-request localizer from headers/cookies
-	engine.Use(locale.LocalizerMiddleware())
-
-	// register i18n function similar to web server
-	i18nWebFunc := func(key string, params ...string) string {
-		return locale.I18n(locale.Web, key, params...)
+	translate, err := locale.TemplateTranslator(webpkg.EmbeddedTranslations(), "fa-IR")
+	if err != nil {
+		return nil, err
 	}
-	engine.SetFuncMap(map[string]any{"i18n": i18nWebFunc})
+	engine.SetFuncMap(map[string]any{"i18n": translate})
 
 	// Templates: prefer embedded; fallback to disk if necessary
 	if err := setEmbeddedTemplates(engine); err != nil {

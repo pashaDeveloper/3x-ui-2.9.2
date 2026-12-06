@@ -54,6 +54,19 @@ func InitLocalizer(i18nFS embed.FS, settingService SettingService) error {
 	return nil
 }
 
+// TemplateTranslator returns a translator with a fixed language and no request state.
+func TemplateTranslator(i18nFS embed.FS, lang string) (func(string, ...string) string, error) {
+	bundle := i18n.NewBundle(language.MustParse("en-US"))
+	bundle.RegisterUnmarshalFunc("toml", toml.Unmarshal)
+	if err := parseTranslationFiles(i18nFS, bundle); err != nil {
+		return nil, err
+	}
+	localizer := i18n.NewLocalizer(bundle, lang)
+	return func(key string, params ...string) string {
+		return localize(localizer, key, params...)
+	}, nil
+}
+
 // createTemplateData creates a template data map from parameters with optional separator.
 func createTemplateData(params []string, separator ...string) map[string]any {
 	var sep string = "=="
@@ -86,16 +99,18 @@ func I18n(i18nType I18nType, key string, params ...string) string {
 		return ""
 	}
 
-	templateData := createTemplateData(params)
-
 	if localizer == nil {
 		// Fallback to key if localizer not ready; prevents nil panic on pages like sub
 		return key
 	}
 
+	return localize(localizer, key, params...)
+}
+
+func localize(localizer *i18n.Localizer, key string, params ...string) string {
 	msg, err := localizer.Localize(&i18n.LocalizeConfig{
 		MessageID:    key,
-		TemplateData: templateData,
+		TemplateData: createTemplateData(params),
 	})
 	if err != nil {
 		logger.Errorf("Failed to localize message: %v", err)
