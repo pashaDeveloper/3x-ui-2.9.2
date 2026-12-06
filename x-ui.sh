@@ -128,11 +128,14 @@ update() {
         return 0
     fi
     (
+        revision=$(curl -fsSL --max-time 20 -H 'Accept: application/vnd.github.sha' \
+            "https://api.github.com/repos/pashaDeveloper/3x-ui-2.9.2/commits/main") || exit 1
+        [[ "$revision" =~ ^[0-9a-f]{40}$ ]] || exit 1
         installer=$(mktemp) || exit 1
         trap 'rm -f -- "$installer"' EXIT
-        curl -fsSL --max-time 60 https://raw.githubusercontent.com/pashaDeveloper/3x-ui-2.9.2/main/install.sh \
+        curl -fsSL --max-time 60 "https://raw.githubusercontent.com/pashaDeveloper/3x-ui-2.9.2/$revision/install.sh" \
             -o "$installer" || exit 1
-        bash "$installer" --source --upgrade
+        XUI_SOURCE_REVISION="$revision" bash "$installer" --source --upgrade
     )
     if [[ $? == 0 ]]; then
         LOGI "Update is complete, Panel has automatically restarted "

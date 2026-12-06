@@ -803,8 +803,11 @@ build_source_package() {
         tar -xzf "$source_archive" -C "$source_work_dir/src" || return 1
     else
         echo "Downloading source from pashaDeveloper/3x-ui-2.9.2..."
-        source_revision=$(curl -fsSL --max-time 20 -H 'Accept: application/vnd.github.sha' \
-            "https://api.github.com/repos/pashaDeveloper/3x-ui-2.9.2/commits/main") || return 1
+        source_revision=${XUI_SOURCE_REVISION:-}
+        if [[ -z "$source_revision" ]]; then
+            source_revision=$(curl -fsSL --max-time 20 -H 'Accept: application/vnd.github.sha' \
+                "https://api.github.com/repos/pashaDeveloper/3x-ui-2.9.2/commits/main") || return 1
+        fi
         [[ "$source_revision" =~ ^[0-9a-f]{40}$ ]] || return 1
         curl -fsSL "https://codeload.github.com/pashaDeveloper/3x-ui-2.9.2/tar.gz/$source_revision" \
             -o "$source_archive" || return 1
