@@ -30,14 +30,74 @@
 </template>
 {{end}}
 
+{{define "component/panelUpdate"}}
+{{if .is_superuser}}<panel-update></panel-update>{{end}}
+{{end}}
+
 {{define "component/aSidebar"}}
 <style>
     .ant-sidebar>.ant-layout-sider {
         height: 100%;
     }
+    .panel-update .panel-update-button {
+        background: #237804;
+        border-color: #237804;
+        color: #fff;
+        margin-bottom: 12px;
+    }
+    .panel-update .panel-update-button:hover,
+    .panel-update .panel-update-button:focus {
+        background: #1a5b03;
+        border-color: #1a5b03;
+        color: #fff;
+    }
 </style>
 
 <script>
+    {{if .is_superuser}}
+    Vue.component('panel-update', {
+        template: '#panel-update-template',
+        data() {
+            return { update: null, selected: null, starting: false, started: false };
+        },
+        mounted() {
+            this.checkUpdate();
+            this.updateTimer = setInterval(this.checkUpdate, 60000);
+        },
+        beforeDestroy() {
+            clearInterval(this.updateTimer);
+        },
+        methods: {
+            async checkUpdate() {
+                try {
+                    const { data } = await axios.get('panel/api/server/panelUpdate', { timeout: 12000 });
+                    if (data.success) {
+                        this.update = data.obj || null;
+                        if (!this.update) this.started = false;
+                    }
+                } catch {
+                    // Retry at the next interval while the service restarts.
+                }
+            },
+            async installUpdate() {
+                if (this.starting || !this.selected) return;
+                this.starting = true;
+                try {
+                    const response = await HttpUtil.post('panel/api/server/panelUpdate', {
+                        revision: this.selected.revision,
+                    }, { headers: { 'X-Requested-With': 'XMLHttpRequest' } });
+                    if (response.success) {
+                        this.selected = null;
+                        this.started = true;
+                    }
+                } finally {
+                    this.starting = false;
+                }
+            },
+        },
+    });
+    {{end}}
+
     const SIDEBAR_COLLAPSED_KEY = "isSidebarCollapsed"
 
     Vue.component('a-sidebar', {
@@ -102,4 +162,20 @@
         template: `{{template "component/sidebar/content"}}`,
     });
 </script>
+{{if .is_superuser}}
+<script type="text/x-template" id="panel-update-template">
+    <div v-if="update || selected || started" class="panel-update">
+        <a-button v-if="update" class="panel-update-button" icon="cloud-download" @click="selected = update">
+            {{i18n "panelUpdate.available"}}
+        </a-button>
+        <a-alert v-if="started" type="info" show-icon class="mb-10" message='{{i18n "panelUpdate.started"}}'></a-alert>
+        <a-modal v-if="selected" :visible="true" :confirm-loading="starting"
+            title='{{i18n "panelUpdate.available"}}' ok-text='{{i18n "update"}}' cancel-text='{{i18n "cancel"}}'
+            @ok="installUpdate" @cancel="selected = null">
+            <p>{{i18n "panelUpdate.confirm"}}</p>
+            <a :href="selected.compareUrl" target="_blank" rel="noopener noreferrer">{{i18n "panelUpdate.changes"}}</a>
+        </a-modal>
+    </div>
+</script>
+{{end}}
 {{end}}

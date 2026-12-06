@@ -27,6 +27,7 @@ type ServerController struct {
 
 	lastVersions        []string
 	lastGetVersionsTime int64 // unix seconds
+	panelUpdate         panelUpdateCheck
 }
 
 // NewServerController creates a new ServerController, initializes routes, and starts background tasks.
@@ -41,6 +42,8 @@ func NewServerController(g *gin.RouterGroup) *ServerController {
 func (a *ServerController) initRouter(g *gin.RouterGroup) {
 
 	g.GET("/status", a.status)
+	g.GET("/panelUpdate", a.getPanelUpdate)
+	g.POST("/panelUpdate", a.startPanelUpdate)
 	g.GET("/cpuHistory/:bucket", a.getCpuHistoryBucket)
 	g.GET("/getXrayVersion", a.getXrayVersion)
 	g.GET("/getConfigJson", a.getConfigJson)

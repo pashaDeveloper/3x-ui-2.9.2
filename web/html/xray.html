@@ -13,6 +13,7 @@
   <a-sidebar></a-sidebar>
   <a-layout id="content-layout">
     <a-layout-content>
+      {{template "component/panelUpdate" .}}
       <a-spin :spinning="loadingStates.spinning" :delay="500"
         tip='{{ i18n "loading"}}' size="large">
         <transition name="list" appear>

@@ -941,3 +941,8 @@ debtors = "Clients with debt"
 settled = "Payment recorded"
 changed = "The renewal date or balance changed. Review the current values and try again."
 
+[panelUpdate]
+available = "Panel update available"
+confirm = "Install the selected GitHub changes? Connections may drop briefly when the panel restarts."
+changes = "View changes on GitHub"
+started = "Panel update started. The panel will restart after the build completes."

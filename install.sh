@@ -783,7 +783,7 @@ config_after_install() {
 }
 
 build_source_package() {
-    local source_dir go_version go_arch package_dir source_archive
+    local source_dir go_version go_arch package_dir source_archive source_revision
     source_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)" || return 1
     case "$(arch)" in
         amd64 | arm64) go_arch="$(arch)" ;;
@@ -797,15 +797,20 @@ build_source_package() {
     mkdir -p "$package_dir" "$source_work_dir/src" || return 1
 
     if [[ -f "$source_dir/go.mod" && -f "$source_dir/DockerInit.sh" ]]; then
+        source_revision=${XUI_SOURCE_REVISION:-$(git -C "$source_dir" rev-parse HEAD 2>/dev/null)}
         tar --exclude='./.git' --exclude='./build' --exclude='./db' --exclude='./cert' \
             -czf "$source_archive" -C "$source_dir" . || return 1
         tar -xzf "$source_archive" -C "$source_work_dir/src" || return 1
     else
         echo "Downloading source from pashaDeveloper/3x-ui-2.9.2..."
-        curl -fsSL "https://codeload.github.com/pashaDeveloper/3x-ui-2.9.2/tar.gz/refs/heads/main" \
+        source_revision=$(curl -fsSL --max-time 20 -H 'Accept: application/vnd.github.sha' \
+            "https://api.github.com/repos/pashaDeveloper/3x-ui-2.9.2/commits/main") || return 1
+        [[ "$source_revision" =~ ^[0-9a-f]{40}$ ]] || return 1
+        curl -fsSL "https://codeload.github.com/pashaDeveloper/3x-ui-2.9.2/tar.gz/$source_revision" \
             -o "$source_archive" || return 1
         tar -xzf "$source_archive" --strip-components=1 -C "$source_work_dir/src" || return 1
     fi
+    [[ "$source_revision" =~ ^[0-9a-f]{40}$ ]] || source_revision=""
 
     go_version=$(awk '$1 == "go" {print $2; exit}' "$source_work_dir/src/go.mod") || return 1
     [[ "$go_version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || return 1
@@ -818,7 +823,7 @@ build_source_package() {
         export PATH="$source_work_dir/go/bin:$PATH"
         export GOTOOLCHAIN=local
         cd "$source_work_dir/src" || exit 1
-        CGO_ENABLED=1 CGO_CFLAGS="-D_LARGEFILE64_SOURCE" go build -ldflags "-w -s" -o "$package_dir/x-ui" main.go || exit 1
+        CGO_ENABLED=1 CGO_CFLAGS="-D_LARGEFILE64_SOURCE" go build -ldflags "-w -s -X github.com/mhsanaei/3x-ui/v2/web/controller.installedSourceRevision=$source_revision" -o "$package_dir/x-ui" main.go || exit 1
         sh -e ./DockerInit.sh "$go_arch" || exit 1
         mv build/bin "$package_dir/" || exit 1
         cp x-ui.sh x-ui.service.debian "$package_dir/" || exit 1
@@ -908,7 +913,11 @@ install_x-ui() {
     mv -f /usr/bin/x-ui-temp /usr/bin/x-ui
     chmod +x /usr/bin/x-ui
     mkdir -p /var/log/x-ui
-    config_after_install || exit 1
+    if [[ "$1" == "--source" && "$2" == "--upgrade" ]]; then
+        "${xui_folder}/x-ui" migrate || exit 1
+    else
+        config_after_install || exit 1
+    fi
 
     # Etckeeper compatibility
     if [ -d "/etc/.git" ]; then
@@ -1038,5 +1047,9 @@ if [[ "$1" == "--source" && "$release" != ubuntu && "$release" != debian ]]; the
     echo "Source installation supports Ubuntu and Debian." >&2
     exit 1
 fi
-install_base || exit 1
+if [[ "$1" == "--source" && "$2" == "--upgrade" ]]; then
+    [[ -x "$xui_folder/x-ui" ]] || exit 1
+else
+    install_base || exit 1
+fi
 install_x-ui "$@"
