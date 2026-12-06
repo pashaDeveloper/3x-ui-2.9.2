@@ -87,6 +87,7 @@ func html(c *gin.Context, name string, title string, data gin.H) {
 	if user != nil && user.HasFixedClientLimits() {
 		data["default_client_gb"] = user.DefaultClientGB
 		data["default_client_days"] = user.DefaultClientDays
+		data["fixed_client_limits_configured"] = user.ClientDefaultsConfigured()
 	}
 	host := c.GetHeader("X-Forwarded-Host")
 	if host == "" {

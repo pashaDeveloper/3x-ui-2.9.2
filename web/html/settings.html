@@ -301,7 +301,7 @@
         this.adminBotConfigured = false;
         this.adminForm = {
           username: '', password, repeatPassword: '', botToken: '', telegramId: '',
-          inboundIds: [], clientPolicy: 'custom',
+          inboundIds: [], clientPolicy: 'custom', defaultGB: null, defaultDays: null,
         };
         this.adminCreateStep = 0;
         this.adminCreateVisible = true;
@@ -322,6 +322,8 @@
             telegramId: settings.telegramId, removeBot: false,
             inboundIds: (settings.admin.allowedInboundIds || []).filter(id => available.has(id)),
             clientPolicy: settings.admin.clientPolicy || 'custom',
+            defaultGB: settings.admin.defaultClientGB || null,
+            defaultDays: settings.admin.defaultClientDays || null,
           };
           this.adminCreateStep = 0;
           this.adminCreateVisible = true;
@@ -363,6 +365,12 @@
             return;
           }
         } else {
+          if (form.clientPolicy === 'defaults' &&
+              (!Number.isInteger(form.defaultGB) || form.defaultGB < 1 || form.defaultGB > 1048576 ||
+               !Number.isInteger(form.defaultDays) || form.defaultDays < 1 || form.defaultDays > 3650)) {
+            this.$message.error('{{ i18n "admins.fixedLimitsInvalid" }}');
+            return;
+          }
           await this.createAdmin();
           return;
         }

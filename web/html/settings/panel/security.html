@@ -54,6 +54,14 @@
                             <a-radio value="defaults">{{ i18n "admins.fixedLimits" }}</a-radio>
                         </a-radio-group>
                     </a-form-item>
+                    <template v-if="adminForm.clientPolicy === 'defaults'">
+                        <a-form-item label='{{ i18n "clientPresets.volume" }}' required>
+                            <a-input-number v-model="adminForm.defaultGB" :min="1" :max="1048576" :precision="0" :disabled="adminBusy"></a-input-number>
+                        </a-form-item>
+                        <a-form-item label='{{ i18n "clientPresets.days" }}' required>
+                            <a-input-number v-model="adminForm.defaultDays" :min="1" :max="3650" :precision="0" :disabled="adminBusy"></a-input-number>
+                        </a-form-item>
+                    </template>
                 </template>
             </a-form>
             <template #footer>

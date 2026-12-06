@@ -99,6 +99,10 @@ func (a *InboundController) saveWireGuardPeers(c *gin.Context) {
 		for i := range form.Peers {
 			plan, exists := plans[form.Peers[i].PublicKey]
 			if !exists {
+				if !user.ClientDefaultsConfigured() {
+					jsonObj(c, nil, service.ErrClientDefaultsMissing)
+					return
+				}
 				plan = defaultPlan
 			}
 			form.Peers[i].Package = plan
@@ -319,6 +323,10 @@ func (a *InboundController) addInboundClient(c *gin.Context) {
 	}
 
 	if user := session.GetLoginUser(c); user.HasFixedClientLimits() {
+		if !user.ClientDefaultsConfigured() {
+			jsonObj(c, nil, service.ErrClientDefaultsMissing)
+			return
+		}
 		expiry := time.Now().AddDate(0, 0, user.DefaultClientDays).UnixMilli()
 		if err := applyClientDefaults(data, user.DefaultClientGB<<30, expiry, 0); err != nil {
 			jsonObj(c, nil, err)

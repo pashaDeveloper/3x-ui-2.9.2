@@ -925,6 +925,16 @@
       </a-form-item>
       <p>{{ i18n "sharedClient.unlimited" }}</p>
       {{ end }}
+      {{ if and .fixed_client_limits .fixed_client_limits_configured }}
+      <a-form-item label='{{ i18n "clientPresets.volume" }}'>
+        <a-input-number :value="sharedClientForm.volumeGB" disabled></a-input-number>
+      </a-form-item>
+      <a-form-item label='{{ i18n "clientPresets.days" }}'>
+        <a-input-number :value="sharedClientForm.days" disabled></a-input-number>
+      </a-form-item>
+      {{ else if .fixed_client_limits }}
+      <a-alert type="warning" show-icon message='{{ i18n "admins.fixedLimitsMissing" }}'></a-alert>
+      {{ end }}
     </a-form>
     <a-space v-else>
       <a :href="sharedClientURL" target="_blank" rel="noopener noreferrer">{{ i18n "subscription.title" }}</a>
@@ -1160,7 +1170,7 @@
     methods: {
       async openSharedClient() {
         await this.loadClientPresets();
-        const preset = this.clientPresets.find(plan => plan.default);
+        const preset = {{ if .fixed_client_limits }}{ volumeGB: {{ .default_client_gb }}, days: {{ .default_client_days }} }{{ else }}this.clientPresets.find(plan => plan.default){{ end }};
         this.sharedClientInbounds = this.dbInbounds.filter(inbound => inbound.enable &&
           ['vmess', 'vless', 'trojan', 'shadowsocks', 'hysteria', 'wireguard'].includes(inbound.protocol));
         this.sharedClientForm = {

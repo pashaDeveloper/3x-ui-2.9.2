@@ -540,6 +540,9 @@ func adminBotCreateClient(admin model.User, service *InboundService, id int, ema
 		return "افزودن مشتری برای پروتکل این ورودی از طریق ربات ممکن نیست."
 	}
 	if admin.HasFixedClientLimits() {
+		if !admin.ClientDefaultsConfigured() {
+			return "از مدیر اصلی بخواهید حجم و مدت اعتبار ثابت حساب شما را تنظیم کند."
+		}
 		client.TotalGB = admin.DefaultClientGB << 30
 		client.ExpiryTime = time.Now().AddDate(0, 0, admin.DefaultClientDays).UnixMilli()
 	}

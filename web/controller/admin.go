@@ -172,11 +172,6 @@ func registerAdminRoutes(g *gin.RouterGroup) {
 			jsonObj(c, nil, errors.New("Invalid client policy"))
 			return
 		}
-		if form.ClientPolicy == "defaults" && (form.DefaultGB != 0 || form.DefaultDays != 0) &&
-			(form.DefaultGB < 1 || form.DefaultGB > 1048576 || form.DefaultDays < 1 || form.DefaultDays > 3650) {
-			jsonObj(c, nil, errors.New("Invalid default volume or validity period"))
-			return
-		}
 		form.BotToken = strings.TrimSpace(form.BotToken)
 		var hash string
 		if form.Password != "" {
@@ -207,7 +202,7 @@ func registerAdminRoutes(g *gin.RouterGroup) {
 				if !form.RemoveBot && form.BotToken == "" {
 					u.AdminBotToken = old.AdminBotToken
 				}
-				if old.ClientPolicy == "defaults" && u.ClientPolicy == "defaults" && u.DefaultClientGB == 0 {
+				if old.ClientPolicy == "defaults" && u.ClientPolicy == "defaults" && u.DefaultClientGB == 0 && u.DefaultClientDays == 0 {
 					u.DefaultClientGB, u.DefaultClientDays = old.DefaultClientGB, old.DefaultClientDays
 				}
 				if old.ClientPolicy == "" && u.ClientPolicy == "custom" {
@@ -223,6 +218,9 @@ func registerAdminRoutes(g *gin.RouterGroup) {
 			}
 			if id != 0 && old.IsSuperuser {
 				return tx.Model(&u).Select("username", "password").Updates(&u).Error
+			}
+			if u.HasFixedClientLimits() && !u.ClientDefaultsConfigured() {
+				return errors.New("Fixed client limits require a valid volume and validity period")
 			}
 			if form.RemoveBot {
 				u.AdminBotToken = ""

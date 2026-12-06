@@ -260,6 +260,10 @@ func TestDelegatedAdminsAreIsolated(t *testing.T) {
 		t.Fatal("wizard settings were not persisted")
 	}
 	wizardCookie := login(wizardAdmin.Id)
+	w = request("POST", "/panel/api/admins", "username=missing-defaults&password=password123&clientPolicy=defaults", rootCookie)
+	if !strings.Contains(w.Body.String(), "Fixed client limits require") {
+		t.Fatal("administrator was saved with incomplete fixed limits: ", w.Body.String())
+	}
 	w = request("GET", "/panel/api/inbounds/list", "", wizardCookie)
 	if !strings.Contains(w.Body.String(), fmt.Sprintf(`"id":%d`, added.Id)) ||
 		strings.Contains(w.Body.String(), "new@example") || strings.Contains(w.Body.String(), "two@example") {
@@ -278,6 +282,16 @@ func TestDelegatedAdminsAreIsolated(t *testing.T) {
 		"settings": {`{"clients":[{"id":"wizard-client","email":"wizard@example","totalGB":1,"expiryTime":0,"reset":99,"enable":true}]}`},
 	}.Encode()
 	before := time.Now().AddDate(0, 0, 14).UnixMilli()
+	check(db.Model(&wizardAdmin).Updates(map[string]any{"default_client_gb": 0, "default_client_days": 0}).Error)
+	w = request("POST", "/panel/api/inbounds/addClient", addClient, wizardCookie)
+	if !strings.Contains(w.Body.String(), service.ErrClientDefaultsMissing.Error()) {
+		t.Fatal("legacy fixed policy allowed arbitrary client limits: ", w.Body.String())
+	}
+	w = request("POST", "/panel/api/inbounds/sharedClient", fmt.Sprintf(`{"name":"unconfigured","volumeGB":50,"days":90,"inboundIds":[%d]}`, added.Id), wizardCookie)
+	if !strings.Contains(w.Body.String(), service.ErrClientDefaultsMissing.Error()) {
+		t.Fatal("legacy fixed policy allowed arbitrary shared client limits: ", w.Body.String())
+	}
+	check(db.Model(&wizardAdmin).Updates(map[string]any{"default_client_gb": 7, "default_client_days": 14}).Error)
 	w = request("POST", "/panel/api/inbounds/addClient", addClient, wizardCookie)
 	if !strings.Contains(w.Body.String(), `"success":true`) {
 		t.Fatal(w.Body.String())

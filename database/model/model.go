@@ -95,7 +95,12 @@ func (i Inbound) ClientID(client Client) string {
 }
 
 func (u User) HasFixedClientLimits() bool {
-	return !u.IsSuperuser && u.ClientPolicy == "defaults" && u.DefaultClientGB > 0 && u.DefaultClientDays > 0
+	return !u.IsSuperuser && u.ClientPolicy == "defaults"
+}
+
+func (u User) ClientDefaultsConfigured() bool {
+	return u.DefaultClientGB >= 1 && u.DefaultClientGB <= 1048576 &&
+		u.DefaultClientDays >= 1 && u.DefaultClientDays <= 3650
 }
 
 // Inbound represents an Xray inbound configuration with traffic statistics and settings.

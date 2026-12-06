@@ -100,7 +100,9 @@
         el: '#client-modal',
         computed: {
             clientPresets() { return app.clientPresets; },
-            defaultClientPreset() { return this.clientPresets.find(preset => preset.default); },
+            defaultClientPreset() {
+                return {{ if .fixed_client_limits }}{ volumeGB: {{ .default_client_gb }}, days: {{ .default_client_days }} }{{ else }}this.clientPresets.find(preset => preset.default){{ end }};
+            },
             defaultPresetKey() {
                 return this.defaultClientPreset ? this.presetKey(this.defaultClientPreset) : undefined;
             },
