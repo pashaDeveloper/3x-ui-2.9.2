@@ -783,7 +783,7 @@ config_after_install() {
 }
 
 build_source_package() {
-    local source_dir go_version go_arch package_dir source_archive source_revision
+    local source_dir go_version go_arch go_root toolchain package_dir source_archive source_revision
     source_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)" || return 1
     case "$(arch)" in
         amd64 | arm64) go_arch="$(arch)" ;;
@@ -815,12 +815,25 @@ build_source_package() {
     go_version=$(awk '$1 == "go" {print $2; exit}' "$source_work_dir/src/go.mod") || return 1
     [[ "$go_version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || return 1
     apt-get install -y build-essential || return 1
-    curl -fsSL "https://go.dev/dl/go${go_version}.linux-${go_arch}.tar.gz" \
-        -o "$source_work_dir/go.tar.gz" || return 1
-    tar -xzf "$source_work_dir/go.tar.gz" -C "$source_work_dir" || return 1
+    go_root="$source_work_dir/go"
+    echo "Downloading Go ${go_version} for linux/${go_arch}..."
+    if curl -fsSL --connect-timeout 15 --max-time 180 \
+        "https://go.dev/dl/go${go_version}.linux-${go_arch}.tar.gz" -o "$source_work_dir/go.tar.gz"; then
+        tar -xzf "$source_work_dir/go.tar.gz" -C "$source_work_dir" || return 1
+    else
+        echo "Retrying the Go download via the official Go module proxy..."
+        command -v unzip >/dev/null || apt-get install -y unzip || return 1
+        toolchain="v0.0.1-go${go_version}.linux-${go_arch}"
+        curl -fsSL --connect-timeout 15 --max-time 180 \
+            "https://proxy.golang.org/golang.org/toolchain/@v/${toolchain}.zip" \
+            -o "$source_work_dir/go.zip" || return 1
+        unzip -q "$source_work_dir/go.zip" -d "$source_work_dir" || return 1
+        go_root="$source_work_dir/golang.org/toolchain@$toolchain"
+        chmod +x "$go_root"/bin/* "$go_root"/pkg/tool/linux_"$go_arch"/* || return 1
+    fi
 
     (
-        export PATH="$source_work_dir/go/bin:$PATH"
+        export PATH="$go_root/bin:$PATH"
         export GOTOOLCHAIN=local
         cd "$source_work_dir/src" || exit 1
         CGO_ENABLED=1 CGO_CFLAGS="-D_LARGEFILE64_SOURCE" go build -ldflags "-w -s -X github.com/mhsanaei/3x-ui/v2/web/controller.installedSourceRevision=$source_revision" -o "$package_dir/x-ui" main.go || exit 1
