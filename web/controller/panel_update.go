@@ -17,6 +17,7 @@ import (
 )
 
 const panelUpdateRepo = "pashaDeveloper/3x-ui-2.9.2"
+const panelUpdateUnit = "x-ui-panel-update"
 
 // The source installer stamps the exact commit used to build the running panel.
 var installedSourceRevision string
@@ -80,14 +81,30 @@ func (a *ServerController) getPanelUpdate(c *gin.Context) {
 		return
 	}
 	revision := a.panelUpdate.latest()
-	if revision == "" {
-		jsonObj(c, nil, nil)
-		return
+	status := gin.H{
+		"installedRevision": installedSourceRevision,
+		"state":             panelUpdateState(c.Request.Context()),
 	}
-	jsonObj(c, gin.H{
-		"revision":   revision,
-		"compareUrl": "https://github.com/" + panelUpdateRepo + "/compare/" + installedSourceRevision + "..." + revision,
-	}, nil)
+	if revision != "" {
+		status["revision"] = revision
+		status["compareUrl"] = "https://github.com/" + panelUpdateRepo + "/compare/" + installedSourceRevision + "..." + revision
+	}
+	jsonObj(c, status, nil)
+}
+
+func panelUpdateState(ctx context.Context) string {
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	// is-active prints the state even when the update unit is inactive or failed.
+	output, _ := exec.CommandContext(ctx, "systemctl", "is-active", panelUpdateUnit).Output()
+	switch string(output) {
+	case "activating\n", "active\n", "deactivating\n":
+		return "running"
+	case "failed\n":
+		return "failed"
+	default:
+		return ""
+	}
 }
 
 func canUpdatePanel() bool {
@@ -127,7 +144,13 @@ rm -- "$work/source.tar.gz"
 XUI_SOURCE_REVISION="$1" bash "$work/install.sh" --source --upgrade`
 	ctx, cancel := context.WithTimeout(c.Request.Context(), 5*time.Second)
 	defer cancel()
-	err := exec.CommandContext(ctx, "systemd-run", "--unit=x-ui-panel-update", "--collect",
+	if panelUpdateState(ctx) == "failed" {
+		if err := exec.CommandContext(ctx, "systemctl", "reset-failed", panelUpdateUnit).Run(); err != nil {
+			jsonObj(c, nil, errors.New("could not reset the failed panel update"))
+			return
+		}
+	}
+	err := exec.CommandContext(ctx, "systemd-run", "--unit="+panelUpdateUnit, "--property=Type=exec",
 		"--property=RuntimeMaxSec=45min", "--", "/bin/bash", "-c", install, "panel-update", request.Revision).Run()
 	if err != nil {
 		jsonObj(c, nil, errors.New("could not start the panel update; check x-ui-panel-update in the system journal"))

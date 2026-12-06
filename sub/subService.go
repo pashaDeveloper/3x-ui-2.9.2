@@ -152,6 +152,9 @@ func (s SubService) getSubs(subId string, host string) ([]subscriptionEntry, int
 			}
 			traffic.Up, traffic.Down, traffic.Total = account.Up, account.Down, account.Total
 			traffic.ExpiryTime, traffic.ValidityStart = account.ExpiryTime, account.CreatedAt
+			for i := range result {
+				result[i].ExpiryTime = account.ExpiryTime
+			}
 		}
 	}
 	return result, lastOnline, traffic, nil

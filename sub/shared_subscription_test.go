@@ -24,7 +24,7 @@ func TestSharedSubscriptionIncludesProxyAndWireGuard(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = database.CloseDB() })
 	db := database.GetDB()
-	account := model.SharedClient{ID: uuid.NewString(), Name: "Mixed", Total: 30 << 30}
+	account := model.SharedClient{ID: uuid.NewString(), Name: "Mixed", Total: 30 << 30, ExpiryTime: 4102444800000}
 	if err := db.Create(&account).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -98,6 +98,9 @@ func TestSharedSubscriptionIncludesProxyAndWireGuard(t *testing.T) {
 	if response.Code != 200 || strings.Count(html, `class="subscription-config-qr"`) != 2 ||
 		strings.Contains(html, `id="qrcode"`) {
 		t.Fatal("mixed subscription must render one configuration QR per inbound")
+	}
+	if strings.Count(html, "shortDate(4102444800000)") != 2 {
+		t.Fatal("both configuration cards must show the shared account expiry")
 	}
 	for _, value := range []string{"vless://", "[Interface]", "[Peer]", "Endpoint = example.test:51820", "./" + token + "?download=1"} {
 		if !strings.Contains(html, value) {
