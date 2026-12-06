@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"regexp"
 	"runtime"
+	"strings"
 	"sync"
 	"time"
 
@@ -80,12 +81,16 @@ func (a *ServerController) getPanelUpdate(c *gin.Context) {
 		jsonObj(c, nil, nil)
 		return
 	}
-	revision := a.panelUpdate.latest()
+	state := panelUpdateState(c.Request.Context())
 	status := gin.H{
 		"installedRevision": installedSourceRevision,
-		"state":             panelUpdateState(c.Request.Context()),
+		"state":             state,
 	}
-	if revision != "" {
+	if state == "running" {
+		if phase, err := os.ReadFile("/run/" + panelUpdateUnit + "/phase"); err == nil {
+			status["phase"] = strings.TrimSpace(string(phase))
+		}
+	} else if revision := a.panelUpdate.latest(); revision != "" {
 		status["revision"] = revision
 		status["compareUrl"] = "https://github.com/" + panelUpdateRepo + "/compare/" + installedSourceRevision + "..." + revision
 	}
@@ -136,6 +141,8 @@ func (a *ServerController) startPanelUpdate(c *gin.Context) {
 	// Run independently of x-ui so the installer can stop and restart the panel.
 	// The fixed unit name prevents concurrent installations.
 	const install = `set -e
+export XUI_UPDATE_PHASE_FILE="$RUNTIME_DIRECTORY/phase"
+printf '%s\n' download > "$XUI_UPDATE_PHASE_FILE"
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 curl -fsSL --max-time 180 "https://codeload.github.com/pashaDeveloper/3x-ui-2.9.2/tar.gz/$1" -o "$work/source.tar.gz"
@@ -151,6 +158,7 @@ XUI_SOURCE_REVISION="$1" bash "$work/install.sh" --source --upgrade`
 		}
 	}
 	err := exec.CommandContext(ctx, "systemd-run", "--unit="+panelUpdateUnit, "--property=Type=exec",
+		"--property=RuntimeDirectory="+panelUpdateUnit,
 		"--property=RuntimeMaxSec=45min", "--", "/bin/bash", "-c", install, "panel-update", request.Revision).Run()
 	if err != nil {
 		jsonObj(c, nil, errors.New("could not start the panel update; check x-ui-panel-update in the system journal"))

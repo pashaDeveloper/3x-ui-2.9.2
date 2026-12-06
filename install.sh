@@ -1038,9 +1038,17 @@ install_x-ui() {
 └───────────────────────────────────────────────────────┘"
 }
 
+report_update_phase() {
+    if [[ -n "$XUI_UPDATE_PHASE_FILE" ]]; then
+        printf '%s\n' "$1" > "$XUI_UPDATE_PHASE_FILE"
+    fi
+}
+
 upgrade_source_install() {
     local staging previous
+    report_update_phase build
     build_source_package || return 1
+    report_update_phase install
     staging=$(mktemp -d "${xui_folder}.update.XXXXXX") || return 1
     previous="$staging/previous"
     if ! cp -a "$source_work_dir/x-ui" "$staging/next"; then
@@ -1056,7 +1064,7 @@ upgrade_source_install() {
         rm -rf -- "$staging"
         return 1
     fi
-    if ! (mv -- "$staging/next" "$xui_folder" && systemctl start x-ui &&
+    if ! (mv -- "$staging/next" "$xui_folder" && report_update_phase restart && systemctl start x-ui &&
         sleep 2 && systemctl is-active --quiet x-ui); then
         systemctl stop x-ui
         rm -rf -- "$xui_folder"

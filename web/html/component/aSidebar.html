@@ -58,13 +58,19 @@
     Vue.component('panel-update', {
         template: '#panel-update-template',
         data() {
-            return { update: null, selected: null, starting: false, pendingRevision: '', state: '' };
+            return { update: null, selected: null, starting: false, pendingRevision: '', state: '', phase: 'download' };
+        },
+        computed: {
+            updatePercent() {
+                if (this.state === 'completed') return 100;
+                return { download: 0, build: 25, install: 50, restart: 75 }[this.phase] ?? 0;
+            },
         },
         mounted() {
             this.checkUpdate();
             this.updateTimer = setInterval(() => {
                 if (this.state === 'running' || Date.now() >= this.nextUpdateCheck) this.checkUpdate();
-            }, 5000);
+            }, 2500);
         },
         beforeDestroy() {
             clearInterval(this.updateTimer);
@@ -79,14 +85,15 @@
                     if (!data.success || !data.obj) return;
                     const status = data.obj;
                     this.update = status.revision ? status : null;
-                    if (this.pendingRevision && this.pendingRevision === status.installedRevision) {
-                        this.pendingRevision = '';
-                        this.state = 'completed';
+                    if (status.state === 'running') {
+                        this.state = 'running';
+                        if (status.phase) this.phase = status.phase;
                     } else if (status.state === 'failed') {
                         this.pendingRevision = '';
                         this.state = 'failed';
-                    } else if (status.state === 'running') {
-                        this.state = 'running';
+                    } else if (this.pendingRevision && this.pendingRevision === status.installedRevision) {
+                        this.pendingRevision = '';
+                        this.state = 'completed';
                     } else if (this.state === 'running' && !this.pendingRevision) {
                         this.state = '';
                     }
@@ -109,6 +116,7 @@
                     if (response.success) {
                         this.pendingRevision = this.selected.revision;
                         this.selected = null;
+                        this.phase = 'download';
                         this.state = 'running';
                     }
                 } finally {
@@ -189,8 +197,14 @@
         <a-button v-if="update && state !== 'running'" class="panel-update-button" icon="cloud-download" @click="selected = update">
             {{i18n "panelUpdate.available"}}
         </a-button>
-        <a-alert v-if="state === 'running'" type="info" show-icon class="mb-10" message='{{i18n "panelUpdate.started"}}'></a-alert>
-        <a-alert v-else-if="state === 'completed'" type="success" show-icon class="mb-10" message='{{i18n "panelUpdate.completed"}}'></a-alert>
+        <div v-if="state === 'running' || state === 'completed'" class="mb-10" role="status">
+            <div v-if="state === 'completed'">{{i18n "panelUpdate.completed"}}</div>
+            <div v-else-if="phase === 'restart'">{{i18n "panelUpdate.restarting"}}</div>
+            <div v-else-if="phase === 'install'">{{i18n "panelUpdate.installing"}}</div>
+            <div v-else-if="phase === 'build'">{{i18n "panelUpdate.building"}}</div>
+            <div v-else>{{i18n "panelUpdate.downloading"}}</div>
+            <a-progress :percent="updatePercent" :status="state === 'completed' ? 'success' : 'active'"></a-progress>
+        </div>
         <a-alert v-else-if="state === 'failed'" type="error" show-icon class="mb-10" message='{{i18n "panelUpdate.failed"}}'
             description="journalctl -u x-ui-panel-update -n 50"></a-alert>
         <a-modal v-if="selected" :visible="true" :confirm-loading="starting" :closable="!starting" :mask-closable="!starting"
