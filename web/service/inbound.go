@@ -2100,89 +2100,122 @@ func (s *InboundService) ResetInboundTraffic(id int) error {
 	return result.Error
 }
 
-func (s *InboundService) DelDepletedClients(id int) (err error) {
-	db := database.GetDB()
-	tx := db.Begin()
-	defer func() {
-		if err == nil {
-			tx.Commit()
-		} else {
-			tx.Rollback()
+func (s *InboundService) DelDepletedClients(id int) (bool, error) {
+	cutoff := time.Now().Add(-20 * 24 * time.Hour).UnixMilli()
+	changed := false
+	err := database.GetDB().Transaction(func(tx *gorm.DB) error {
+		query := tx.Model(&xray.ClientTraffic{}).
+			Select("client_traffics.id, client_traffics.inbound_id, client_traffics.email").
+			Joins("LEFT JOIN shared_clients ON shared_clients.id = client_traffics.shared_client_id").
+			Where("COALESCE(shared_clients.expiry_time, client_traffics.expiry_time) BETWEEN 1 AND ?", cutoff)
+		if id >= 0 {
+			query = query.Where("client_traffics.inbound_id = ?", id)
 		}
-	}()
-
-	whereText := "reset = 0 and inbound_id "
-	if id < 0 {
-		whereText += "> ?"
-	} else {
-		whereText += "= ?"
-	}
-
-	// Only consider truly depleted clients: expired OR traffic exhausted
-	now := time.Now().Unix() * 1000
-	depletedClients := []xray.ClientTraffic{}
-	err = db.Model(xray.ClientTraffic{}).
-		Where(whereText+" and ((total > 0 and up + down >= total) or (expiry_time > 0 and expiry_time <= ?))", id, now).
-		Select("inbound_id, GROUP_CONCAT(email) as email").
-		Group("inbound_id").
-		Find(&depletedClients).Error
-	if err != nil {
-		return err
-	}
-
-	for _, depletedClient := range depletedClients {
-		emails := strings.Split(depletedClient.Email, ",")
-		oldInbound, err := s.GetInbound(depletedClient.InboundId)
-		if err != nil {
+		var expired []xray.ClientTraffic
+		if err := query.Find(&expired).Error; err != nil {
 			return err
 		}
-		var oldSettings map[string]any
-		err = json.Unmarshal([]byte(oldInbound.Settings), &oldSettings)
-		if err != nil {
-			return err
+		byInbound := make(map[int]map[string]bool)
+		var inboundIDs []int
+		for _, stat := range expired {
+			if byInbound[stat.InboundId] == nil {
+				byInbound[stat.InboundId] = make(map[string]bool)
+				inboundIDs = append(inboundIDs, stat.InboundId)
+			}
+			byInbound[stat.InboundId][stat.Email] = true
 		}
 
-		oldClients := oldSettings["clients"].([]any)
-		var newClients []any
-		for _, client := range oldClients {
-			deplete := false
-			c := client.(map[string]any)
-			for _, email := range emails {
-				if email == c["email"].(string) {
-					deplete = true
-					break
+		// WireGuard packages can have an expiry stored on the peer itself.
+		inboundQuery := tx.Where("id IN ? OR protocol = ?", inboundIDs, model.WireGuard)
+		if id >= 0 {
+			inboundQuery = inboundQuery.Where("id = ?", id)
+		}
+		var inbounds []model.Inbound
+		if err := inboundQuery.Find(&inbounds).Error; err != nil {
+			return err
+		}
+		for _, inbound := range inbounds {
+			removed, err := removeExpiredInboundClients(tx, inbound, byInbound[inbound.Id], cutoff)
+			if err != nil {
+				return err
+			}
+			changed = changed || removed
+		}
+		for _, stat := range expired {
+			if err := s.DelClientIPs(tx, stat.Email); err != nil {
+				return err
+			}
+			if err := tx.Delete(&stat).Error; err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	return changed && err == nil, err
+}
+
+func removeExpiredInboundClients(tx *gorm.DB, inbound model.Inbound, emails map[string]bool, cutoff int64) (bool, error) {
+	var settings map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(inbound.Settings), &settings); err != nil {
+		return false, err
+	}
+	field := "clients"
+	if inbound.Protocol == model.WireGuard {
+		field = "peers"
+	}
+	raw, exists := settings[field]
+	if !exists {
+		return false, nil
+	}
+	var entries []json.RawMessage
+	if err := json.Unmarshal(raw, &entries); err != nil {
+		return false, err
+	}
+	var secret string
+	if inbound.Protocol == model.WireGuard && len(emails) != 0 {
+		if err := json.Unmarshal(settings["secretKey"], &secret); err != nil {
+			return false, err
+		}
+	}
+	kept := make([]json.RawMessage, 0, len(entries))
+	for _, entry := range entries {
+		remove := false
+		if inbound.Protocol == model.WireGuard {
+			var peer WireGuardPeer
+			if err := json.Unmarshal(entry, &peer); err != nil {
+				return false, err
+			}
+			switch {
+			case peer.SharedClientID != "" && len(emails) != 0:
+				email, err := wireGuardStatsEmail(secret, peer.PublicKey)
+				if err != nil {
+					return false, err
 				}
-			}
-			if !deplete {
-				newClients = append(newClients, client)
-			}
-		}
-		if len(newClients) > 0 {
-			oldSettings["clients"] = newClients
-
-			newSettings, err := json.MarshalIndent(oldSettings, "", "  ")
-			if err != nil {
-				return err
-			}
-
-			oldInbound.Settings = string(newSettings)
-			err = tx.Save(oldInbound).Error
-			if err != nil {
-				return err
+				remove = emails[email]
+			case peer.SharedClientID == "" && peer.Package != nil && peer.ValidityStart > 0 && peer.Package.Days > 0:
+				expiry := peer.ValidityStart + int64(peer.Package.Days)*86400000
+				remove = expiry <= cutoff
 			}
 		} else {
-			// Delete inbound if no client remains
-			s.DelInbound(depletedClient.InboundId)
+			var client struct{ Email string }
+			if err := json.Unmarshal(entry, &client); err != nil {
+				return false, err
+			}
+			remove = emails[client.Email]
+		}
+		if !remove {
+			kept = append(kept, entry)
 		}
 	}
-
-	// Delete stats only for truly depleted clients
-	err = tx.Where(whereText+" and ((total > 0 and up + down >= total) or (expiry_time > 0 and expiry_time <= ?))", id, now).Delete(xray.ClientTraffic{}).Error
-	if err != nil {
-		return err
+	if len(kept) == len(entries) {
+		return false, nil
 	}
-
-	return nil
+	settings[field], _ = json.Marshal(kept)
+	updated, err := json.Marshal(settings)
+	if err != nil {
+		return false, err
+	}
+	return true, tx.Model(&inbound).Update("settings", string(updated)).Error
 }
 
 func (s *InboundService) GetClientTrafficTgBot(tgId int64) ([]*xray.ClientTraffic, error) {
