@@ -39,17 +39,26 @@
     .ant-sidebar>.ant-layout-sider {
         height: 100%;
     }
-    .panel-update .panel-update-button {
-        background: #237804;
-        border-color: #237804;
-        color: #fff;
+    .panel-update .panel-update-available {
         margin-bottom: 12px;
     }
+    .panel-update .panel-update-button {
+        width: 100%;
+        height: auto;
+        padding: 0;
+        color: inherit;
+        text-align: start;
+        white-space: normal;
+    }
     .panel-update .panel-update-button:hover,
-    .panel-update .panel-update-button:focus {
-        background: #1a5b03;
-        border-color: #1a5b03;
-        color: #fff;
+    .panel-update .panel-update-button:focus-visible {
+        color: inherit;
+        text-decoration: underline;
+    }
+    @media (max-width: 768px) {
+        .panel-update {
+            margin: 12px;
+        }
     }
 </style>
 
@@ -194,9 +203,12 @@
 {{if .is_superuser}}
 <script type="text/x-template" id="panel-update-template">
     <div v-if="update || selected || state" class="panel-update">
-        <a-button v-if="update && state !== 'running'" class="panel-update-button" icon="cloud-download" @click="selected = update">
-            {{i18n "panelUpdate.available"}}
-        </a-button>
+        <a-alert v-if="update && state !== 'running'" type="success" show-icon class="panel-update-available">
+            <a-icon slot="icon" type="cloud-download"></a-icon>
+            <a-button slot="message" type="link" class="panel-update-button" @click="selected = update">
+                {{i18n "panelUpdate.available"}}
+            </a-button>
+        </a-alert>
         <div v-if="state === 'running' || state === 'completed'" class="mb-10" role="status">
             <div v-if="state === 'completed'">{{i18n "panelUpdate.completed"}}</div>
             <div v-else-if="phase === 'restart'">{{i18n "panelUpdate.restarting"}}</div>
