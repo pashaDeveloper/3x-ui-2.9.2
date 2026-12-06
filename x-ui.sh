@@ -119,7 +119,7 @@ install() {
 }
 
 update() {
-    confirm "This function will update all x-ui components to the latest version, and the data will not be lost. Do you want to continue?" "y"
+    confirm "Update the panel from pashaDeveloper/3x-ui-2.9.2 (main)?" "y"
     if [[ $? != 0 ]]; then
         LOGE "Cancelled"
         if [[ $# == 0 ]]; then
@@ -127,10 +127,19 @@ update() {
         fi
         return 0
     fi
-    bash <(curl -Ls https://raw.githubusercontent.com/MHSanaei/3x-ui/main/update.sh)
+    (
+        installer=$(mktemp) || exit 1
+        trap 'rm -f -- "$installer"' EXIT
+        curl -fsSL --max-time 60 https://raw.githubusercontent.com/pashaDeveloper/3x-ui-2.9.2/main/install.sh \
+            -o "$installer" || exit 1
+        bash "$installer" --source --upgrade
+    )
     if [[ $? == 0 ]]; then
         LOGI "Update is complete, Panel has automatically restarted "
         before_show_menu
+    else
+        LOGE "Panel update failed."
+        return 1
     fi
 }
 
@@ -145,12 +154,13 @@ update_menu() {
         return 0
     fi
 
-    curl -fLRo /usr/bin/x-ui https://raw.githubusercontent.com/MHSanaei/3x-ui/main/x-ui.sh
-    chmod +x ${xui_folder}/x-ui.sh
-    chmod +x /usr/bin/x-ui
-
-    if [[ $? == 0 ]]; then
-        echo -e "${green}Update successful. The panel has automatically restarted.${plain}"
+    if (
+        menu=$(mktemp /usr/bin/.x-ui.XXXXXX) || exit 1
+        trap 'rm -f -- "$menu"' EXIT
+        curl -fsSL --max-time 60 https://raw.githubusercontent.com/pashaDeveloper/3x-ui-2.9.2/main/x-ui.sh \
+            -o "$menu" && bash -n "$menu" && chmod 755 "$menu" && mv -f -- "$menu" /usr/bin/x-ui
+    ); then
+        echo -e "${green}Menu update successful.${plain}"
         exit 0
     else
         echo -e "${red}Failed to update the menu.${plain}"

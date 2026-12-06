@@ -913,11 +913,7 @@ install_x-ui() {
     mv -f /usr/bin/x-ui-temp /usr/bin/x-ui
     chmod +x /usr/bin/x-ui
     mkdir -p /var/log/x-ui
-    if [[ "$1" == "--source" && "$2" == "--upgrade" ]]; then
-        "${xui_folder}/x-ui" migrate || exit 1
-    else
-        config_after_install || exit 1
-    fi
+    config_after_install || exit 1
 
     # Etckeeper compatibility
     if [ -d "/etc/.git" ]; then
@@ -1042,6 +1038,38 @@ install_x-ui() {
 └───────────────────────────────────────────────────────┘"
 }
 
+upgrade_source_install() {
+    local staging previous
+    build_source_package || return 1
+    staging=$(mktemp -d "${xui_folder}.update.XXXXXX") || return 1
+    previous="$staging/previous"
+    if ! cp -a "$source_work_dir/x-ui" "$staging/next"; then
+        rm -rf -- "$staging"
+        return 1
+    fi
+    if ! systemctl stop x-ui; then
+        rm -rf -- "$staging"
+        return 1
+    fi
+    if ! mv -- "$xui_folder" "$previous"; then
+        systemctl start x-ui
+        rm -rf -- "$staging"
+        return 1
+    fi
+    if ! (mv -- "$staging/next" "$xui_folder" && systemctl start x-ui &&
+        sleep 2 && systemctl is-active --quiet x-ui); then
+        systemctl stop x-ui
+        rm -rf -- "$xui_folder"
+        if mv -- "$previous" "$xui_folder"; then
+            systemctl start x-ui
+            rm -rf -- "$staging"
+        fi
+        return 1
+    fi
+    rm -rf -- "$staging"
+    install -m 755 "$xui_folder/x-ui.sh" /usr/bin/x-ui
+}
+
 echo -e "${green}Running...${plain}"
 if [[ "$1" == "--source" && "$release" != ubuntu && "$release" != debian ]]; then
     echo "Source installation supports Ubuntu and Debian." >&2
@@ -1049,7 +1077,8 @@ if [[ "$1" == "--source" && "$release" != ubuntu && "$release" != debian ]]; the
 fi
 if [[ "$1" == "--source" && "$2" == "--upgrade" ]]; then
     [[ -x "$xui_folder/x-ui" ]] || exit 1
-else
-    install_base || exit 1
+    upgrade_source_install
+    exit $?
 fi
+install_base || exit 1
 install_x-ui "$@"

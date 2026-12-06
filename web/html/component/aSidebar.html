@@ -85,7 +85,7 @@
                 try {
                     const response = await HttpUtil.post('panel/api/server/panelUpdate', {
                         revision: this.selected.revision,
-                    }, { headers: { 'X-Requested-With': 'XMLHttpRequest' } });
+                    }, { headers: { 'Content-Type': 'application/json' } });
                     if (response.success) {
                         this.selected = null;
                         this.started = true;

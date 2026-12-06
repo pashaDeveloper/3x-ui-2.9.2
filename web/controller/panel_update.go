@@ -94,7 +94,11 @@ func canUpdatePanel() bool {
 	if runtime.GOOS != "linux" || os.Geteuid() != 0 || !panelRevisionPattern.MatchString(installedSourceRevision) {
 		return false
 	}
-	_, err := os.Stat("/run/systemd/system")
+	executable, err := os.Executable()
+	if err != nil || executable != "/usr/local/x-ui/x-ui" {
+		return false
+	}
+	_, err = os.Stat("/run/systemd/system")
 	return err == nil
 }
 
@@ -119,6 +123,7 @@ work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 curl -fsSL --max-time 180 "https://codeload.github.com/pashaDeveloper/3x-ui-2.9.2/tar.gz/$1" -o "$work/source.tar.gz"
 tar -xzf "$work/source.tar.gz" --strip-components=1 -C "$work"
+rm -- "$work/source.tar.gz"
 XUI_SOURCE_REVISION="$1" bash "$work/install.sh" --source --upgrade`
 	ctx, cancel := context.WithTimeout(c.Request.Context(), 5*time.Second)
 	defer cancel()
