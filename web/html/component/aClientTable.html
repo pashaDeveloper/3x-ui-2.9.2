@@ -94,13 +94,15 @@
         </tr>
         <tr v-if="clientQuota(record, client) > 0">
           <td>{{ i18n "remained" }}</td>
-          <td>[[ SizeFormatter.sizeFormat(getRemStats(record, client.email)) ]]</td>
+          <td>[[ SizeFormatter.sizeFormat(clientRemaining(record, client)) ]]</td>
         </tr>
       </table>
     </template>
     <table>
       <tr class="tr-table-box">
-        <td class="tr-table-rt"> [[ SizeFormatter.sizeFormat(getSumStats(record, client.email)) ]] </td>
+        <td class="tr-table-rt" title='{{ i18n "remained" }}'>
+          [[ clientQuota(record, client) > 0 ? SizeFormatter.sizeFormat(clientRemaining(record, client)) : '∞' ]]
+        </td>
         <td class="tr-table-bar" v-if="!client.enable">
           <a-progress :stroke-color="themeSwitcher.isDarkTheme ? 'rgb(72 84 105)' : '#bcbcbc'" :show-info="false" :percent="statsProgress(record, client.email)" />
         </td>
@@ -161,7 +163,9 @@
           <td colspan="3" :style="{ textAlign: 'center' }">{{ i18n "pages.inbounds.traffic" }}</td>
         </tr>
         <tr>
-          <td width="80px" :style="{ margin: '0', textAlign: 'right', fontSize: '1em' }"> [[ SizeFormatter.sizeFormat(getUpStats(record, client.email) + getDownStats(record, client.email)) ]] </td>
+          <td width="80px" title='{{ i18n "remained" }}'>
+            [[ clientQuota(record, client) > 0 ? SizeFormatter.sizeFormat(clientRemaining(record, client)) : '∞' ]]
+          </td>
           <td width="120px" v-if="!client.enable">
             <a-progress :stroke-color="themeSwitcher.isDarkTheme ? 'rgb(72 84 105)' : '#bcbcbc'" :show-info="false" :percent="statsProgress(record, client.email)" />
           </td>
@@ -175,7 +179,7 @@
                   </tr>
                   <tr>
                     <td>{{ i18n "remained" }}</td>
-                    <td>[[ SizeFormatter.sizeFormat(getRemStats(record, client.email)) ]]</td>
+                    <td>[[ SizeFormatter.sizeFormat(clientRemaining(record, client)) ]]</td>
                   </tr>
                 </table>
               </template>
@@ -236,12 +240,16 @@
     <span v-else-if="clientValidity(record, client).expiry > 0">[[ IntlUtil.formatDate(clientValidity(record, client).expiry) ]]</span>
     <span v-else>?</span>
   </template>
-  <div style="width: 120px; max-width: 100%; margin-inline: auto; padding-inline: 8px">
+  <div class="client-validity-meter">
+    <div class="client-validity-dates">
+      <span title='{{ i18n "subscription.startDate" }}'>[[ clientValidity(record, client).start > 0 ? IntlUtil.formatShortDate(clientValidity(record, client).start) : '—' ]]</span>
+      <span title='{{ i18n "subscription.endDate" }}'>[[ clientValidity(record, client).expiry > 0 ? IntlUtil.formatShortDate(clientValidity(record, client).expiry) : clientValidity(record, client).expiry === 0 ? '∞' : '—' ]]</span>
+    </div>
     <a-progress :percent="clientValidity(record, client).percent" :show-info="false" stroke-linecap="square"
       :stroke-color="!client.enable ? '#bcbcbc' : clientValidity(record, client).expiry > 0 && clientValidity(record, client).remaining < 5 ? '#d9363e' : '#1677b8'"></a-progress>
     <div style="position: relative; display: flex; justify-content: center; width: 0; white-space: nowrap; transition: inset-inline-start .4s cubic-bezier(.08,.82,.17,1)"
       :style="{ insetInlineStart: (clientValidity(record, client).expiry === 0 ? 50 : clientValidity(record, client).percent) + '%' }">
-      <span v-if="clientValidity(record, client).expiry === 0">?</span>
+      <span v-if="clientValidity(record, client).expiry === 0">∞</span>
       <span v-else>[[ IntlUtil.formatNumber(clientValidity(record, client).remaining) ]] {{ i18n "day" }}</span>
     </div>
   </div>

@@ -829,9 +829,7 @@
                         </template>
                         <template slot="traffic" slot-scope="text, peer">
                           <div class="tr-table-box">
-                            <span class="tr-table-rt">[[ wireguardSharedStats(record, peer)
-                              ? SizeFormatter.sizeFormat(wireguardSharedStats(record, peer).up + wireguardSharedStats(record, peer).down)
-                              : '0 B' ]]</span>
+                            <span class="tr-table-rt" title='{{ i18n "remained" }}'>[[ wireguardRemaining(record, peer) ]]</span>
                             <div class="tr-table-bar">
                               <a-progress :aria-hidden="!peer.sharedClientId" :percent="wireguardTrafficPercent(record, peer)" :show-info="false" stroke-color="#008771"></a-progress>
                             </div>
@@ -841,13 +839,14 @@
                           </div>
                         </template>
                         <template slot="expiryTime" slot-scope="text, peer">
-                          <div class="tr-table-box">
-                            <span class="tr-table-rt">[[ wireguardValidity(record, peer).remaining ]]</span>
-                            <div class="tr-table-bar">
-                              <a-progress :percent="wireguardValidity(record, peer).percent"
-                                :show-info="false" stroke-color="#1677b8"></a-progress>
+                          <div class="client-validity-meter">
+                            <div class="client-validity-dates">
+                              <span title='{{ i18n "subscription.startDate" }}'>[[ wireguardValidity(record, peer).start > 0 ? IntlUtil.formatShortDate(wireguardValidity(record, peer).start) : '—' ]]</span>
+                              <span title='{{ i18n "subscription.endDate" }}'>[[ wireguardValidity(record, peer).expiry > 0 ? IntlUtil.formatShortDate(wireguardValidity(record, peer).expiry) : wireguardValidity(record, peer).unknown ? '—' : '∞' ]]</span>
                             </div>
-                            <span class="tr-table-lt">[[ wireguardValidity(record, peer).total ]] <span v-if="wireguardValidity(record, peer).total !== '∞'">{{ i18n "day" }}</span></span>
+                            <a-progress :percent="wireguardValidity(record, peer).percent"
+                              :show-info="false" stroke-color="#1677b8"></a-progress>
+                            <span v-if="wireguardValidity(record, peer).expiry > 0">[[ IntlUtil.formatNumber(wireguardValidity(record, peer).remaining) ]] {{ i18n "day" }}</span>
                           </div>
                         </template>
                         <template slot="info" slot-scope="text, peer">
@@ -1297,14 +1296,20 @@
         const stats = this.wireguardSharedStats(inbound, peer);
         return stats ? this.statsProgress(inbound, stats.email) : 100;
       },
+      wireguardRemaining(inbound, peer) {
+        const stats = this.wireguardSharedStats(inbound, peer);
+        if (!stats) return peer.plan ? '—' : '∞';
+        return stats.total > 0 ? SizeFormatter.sizeFormat(Math.max(0, stats.total - stats.up - stats.down)) : '∞';
+      },
       wireguardValidity(inbound, peer) {
         const stats = this.wireguardSharedStats(inbound, peer);
-        const start = stats?.validityStart || peer.validityStart || Date.now();
-        const expiry = stats ? stats.expiryTime : peer.plan ? start + peer.plan.days * 86400000 : 0;
-        if (!expiry || expiry <= start) return {remaining: '∞', total: '∞', percent: 100};
+        const start = stats?.validityStart || peer.validityStart || 0;
+        const expiry = stats ? stats.expiryTime : peer.plan && start > 0 ? start + peer.plan.days * 86400000 : 0;
+        if (!expiry) return { start, expiry, unknown: !!peer.plan && !stats, percent: 100 };
         const duration = expiry - start;
-        const remaining = Math.max(0, Math.min(duration, expiry - Date.now()));
-        return {remaining: Math.ceil(remaining / 86400000), total: Math.ceil(duration / 86400000), percent: 100 * remaining / duration};
+        const remaining = Math.max(0, expiry - this.validityNow);
+        return { start, expiry, remaining: Math.ceil(remaining / 86400000),
+          percent: start > 0 && duration > 0 ? Math.min(100, 100 * remaining / duration) : 0 };
       },
       async showWireguardInfo(peer) {
         const inboundId = this.wireguardEditor.dbInbound.id;
@@ -2157,12 +2162,8 @@
         let clientStats = this.getClientStats(dbInbound, email);
         return clientStats ? clientStats.up + clientStats.down : 0;
       },
-      getRemStats(dbInbound, email) {
-        if (!email || email.length == 0) return 0;
-        let clientStats = this.getClientStats(dbInbound, email);
-        if (!clientStats) return 0;
-        let remained = clientStats.total - (clientStats.up + clientStats.down);
-        return remained > 0 ? remained : 0;
+      clientRemaining(dbInbound, client) {
+        return Math.max(0, this.clientQuota(dbInbound, client) - this.getSumStats(dbInbound, client.email));
       },
       clientQuota(dbInbound, client) {
         const stats = this.getClientStats(dbInbound, client.email);
@@ -2178,13 +2179,14 @@
       clientValidity(inbound, client) {
         const stats = this.getClientStats(inbound, client.email);
         const expiry = stats?.expiryTime ?? client.expiryTime ?? 0;
-        const start = stats?.validityStart || client.created_at || 0;
+        const start = expiry < 0 ? 0 : stats?.validityStart || client.created_at || 0;
         const day = 86400000;
-        if (expiry === 0) return { expiry, remaining: '∞', percent: 100 };
-        if (expiry < 0) return { expiry, remaining: Math.ceil(-expiry / day), percent: 100 };
+        if (expiry === 0) return { start, expiry, remaining: '∞', percent: 100 };
+        if (expiry < 0) return { start, expiry, remaining: Math.ceil(-expiry / day), percent: 100 };
         const remaining = Math.max(0, expiry - this.validityNow);
         const duration = start > 0 ? expiry - start : 0;
         return {
+          start,
           expiry,
           remaining: Math.ceil(remaining / day),
           percent: duration > 0 ? Math.min(100, 100 * remaining / duration) : 0,
@@ -2506,6 +2508,19 @@
   });
 </script>
 <style>
+  .client-validity-meter {
+    width: 160px;
+    max-width: 100%;
+    margin-inline: auto;
+    padding-inline: 8px;
+  }
+
+  .client-validity-dates {
+    display: flex;
+    justify-content: space-between;
+    gap: 8px;
+  }
+
   .inbounds-search {
     display: flex;
     align-items: center;

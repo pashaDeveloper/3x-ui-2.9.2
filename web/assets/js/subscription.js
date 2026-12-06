@@ -91,7 +91,7 @@
       },
       validityEnd() {
         return this.app.wireguardDays
-          ? (this.app.validityStart || this.now) + this.app.wireguardDays * 86400000
+          ? (this.app.validityStart > 0 ? this.app.validityStart + this.app.wireguardDays * 86400000 : 0)
           : this.app.expireMs;
       },
       remainingValidity() {

@@ -363,13 +363,14 @@
         </tr>
         <tr>
           <td>
-            <a-tag v-if="infoModal.clientStats && infoModal.clientSettings.totalGB > 0"
+            <a-tag v-if="trafficQuota > 0"
               :color="statsColor(infoModal.clientStats)"> [[ getRemStats()
               ]] </a-tag>
+            <a-tag v-else color="purple">∞</a-tag>
           </td>
           <td>
-            <a-tag v-if="infoModal.clientSettings.totalGB > 0" :color="statsColor(infoModal.clientStats)"> [[
-              SizeFormatter.sizeFormat(infoModal.clientSettings.totalGB) ]]
+            <a-tag v-if="trafficQuota > 0" :color="statsColor(infoModal.clientStats)"> [[
+              SizeFormatter.sizeFormat(trafficQuota) ]]
             </a-tag>
             <a-tag v-else color="purple" class="infinite-tag">
               <svg height="10px" width="14px" viewBox="0 0 640 512" fill="currentColor">
@@ -380,11 +381,11 @@
             </a-tag>
           </td>
           <td>
-            <template v-if="infoModal.clientSettings.expiryTime > 0">
+            <template v-if="validityEnd > 0">
               <div style="width: 160px; max-width: 100%; margin-inline: auto; text-align: start">
                 <div style="display: flex; justify-content: space-between; gap: 8px">
-                  <span>[[ validityStart > 0 ? IntlUtil.formatShortDate(validityStart) : '—' ]]</span>
-                  <span>[[ IntlUtil.formatShortDate(infoModal.clientSettings.expiryTime) ]]</span>
+                  <span title='{{ i18n "subscription.startDate" }}'>[[ validityStart > 0 ? IntlUtil.formatShortDate(validityStart) : '—' ]]</span>
+                  <span title='{{ i18n "subscription.endDate" }}'>[[ IntlUtil.formatShortDate(validityEnd) ]]</span>
                 </div>
                 <div>
                   <a-progress :percent="validityPercent ?? 0" :aria-hidden="validityPercent === null"
@@ -396,8 +397,8 @@
                 </div>
               </div>
             </template>
-            <a-tag v-else-if="infoModal.clientSettings.expiryTime < 0" color="green">[[
-              infoModal.clientSettings.expiryTime /
+            <a-tag v-else-if="validityEnd < 0" color="green">[[
+              validityEnd /
               -86400000 ]] {{ i18n "pages.client.days" }}
             </a-tag>
             <a-tag v-else color="purple" class="infinite-tag">
@@ -814,17 +815,23 @@
       clearInterval(this.validityClock);
     },
     computed: {
+      trafficQuota() {
+        return this.infoModal.clientStats?.total ?? this.infoModal.clientSettings?.totalGB ?? 0;
+      },
+      validityEnd() {
+        return this.infoModal.clientStats?.expiryTime ?? this.infoModal.clientSettings?.expiryTime ?? 0;
+      },
       validityStart() {
         return this.infoModal.clientStats?.validityStart || this.infoModal.clientSettings?.created_at || 0;
       },
       remainingValidity() {
-        return Math.max(0, (this.infoModal.clientSettings?.expiryTime || 0) - this.validityNow);
+        return Math.max(0, this.validityEnd - this.validityNow);
       },
       remainingDays() {
         return Math.ceil(this.remainingValidity / 86400000);
       },
       validityPercent() {
-        const duration = this.infoModal.clientSettings?.expiryTime - this.validityStart;
+        const duration = this.validityEnd - this.validityStart;
         return this.validityStart > 0 && duration > 0
           ? Math.min(100, this.remainingValidity / duration * 100)
           : null;
@@ -872,11 +879,11 @@
           })
       },
       statsColor(stats) {
-        return ColorUtils.usageColor(stats.up + stats.down, app.trafficDiff, stats.total);
+        return ColorUtils.usageColor((stats?.up ?? 0) + (stats?.down ?? 0), app.trafficDiff, this.trafficQuota);
       },
       getRemStats() {
-        remained = this.infoModal.clientStats.total - this.infoModal.clientStats.up - this.infoModal.clientStats.down;
-        return remained > 0 ? SizeFormatter.sizeFormat(remained) : '-';
+        const stats = this.infoModal.clientStats;
+        return SizeFormatter.sizeFormat(Math.max(0, this.trafficQuota - (stats?.up ?? 0) - (stats?.down ?? 0)));
       },
       refreshIPs() {
         this.refreshing = true;

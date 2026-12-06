@@ -87,6 +87,8 @@
 "inactive" = "Inactive"
 "unlimited" = "Unlimited"
 "noExpiry" = "No expiry"
+"startDate" = "Start date"
+"endDate" = "End date"
 
 [menu]
 "monitor" = "Monitor"

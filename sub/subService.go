@@ -88,15 +88,14 @@ func (s SubService) getSubs(subId string, host string) ([]subscriptionEntry, int
 		for _, client := range clients {
 			if client.Enable && client.SubID == subId {
 				ct := s.getClientTraffics(inbound.ClientStats, client.Email)
+				if ct.Email == "" {
+					ct.ExpiryTime = client.ExpiryTime
+				}
 				link := s.getLink(inbound, client.Email)
 				if link != "" {
-					expiryTime := ct.ExpiryTime
-					if ct.Email == "" {
-						expiryTime = client.ExpiryTime
-					}
 					result = append(result, subscriptionEntry{
 						Link: link, Name: inbound.Remark, Protocol: strings.ToUpper(string(inbound.Protocol)), Port: inbound.Port,
-						Username: client.Email, ExpiryTime: expiryTime,
+						Username: client.Email, ExpiryTime: ct.ExpiryTime,
 					})
 				}
 				if ct.ValidityStart == 0 {
@@ -116,9 +115,11 @@ func (s SubService) getSubs(subId string, host string) ([]subscriptionEntry, int
 			traffic.Up = clientTraffic.Up
 			traffic.Down = clientTraffic.Down
 			traffic.Total = clientTraffic.Total
+			if clientTraffic.ExpiryTime >= 0 {
+				traffic.ValidityStart = clientTraffic.ValidityStart
+			}
 			if clientTraffic.ExpiryTime > 0 {
 				traffic.ExpiryTime = clientTraffic.ExpiryTime
-				traffic.ValidityStart = clientTraffic.ValidityStart
 			}
 		} else {
 			traffic.Up += clientTraffic.Up

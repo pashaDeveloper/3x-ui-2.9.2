@@ -87,6 +87,8 @@
 "inactive" = "غیرفعال"
 "unlimited" = "نامحدود"
 "noExpiry" = "بدون انقضا"
+"startDate" = "تاریخ شروع"
+"endDate" = "تاریخ پایان"
 
 [menu]
 "monitor" = "مانیتور"
