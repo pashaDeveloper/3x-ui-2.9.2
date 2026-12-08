@@ -998,6 +998,19 @@ func (s *InboundService) UpdateInboundClient(data *model.Inbound, clientId strin
 			}
 			newMap["created_at"] = preservedCreated
 			newMap["updated_at"] = time.Now().Unix() * 1000
+			previous := oldClients[clientIndex]
+			oldExpiry, newExpiry := previous.ExpiryTime, clients[0].ExpiryTime
+			renewedAt := previous.RenewedAt
+			if (oldExpiry > 0 && newExpiry > oldExpiry) ||
+				(oldExpiry > 0 && oldExpiry <= time.Now().UnixMilli() && newExpiry < 0) ||
+				(oldExpiry < 0 && newExpiry < oldExpiry) {
+				renewedAt = time.Now().UnixMilli()
+			}
+			if renewedAt > 0 {
+				newMap["renewed_at"] = renewedAt
+			} else {
+				delete(newMap, "renewed_at")
+			}
 			interfaceClients[0] = newMap
 		}
 	}

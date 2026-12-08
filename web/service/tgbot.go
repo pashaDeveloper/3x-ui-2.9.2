@@ -112,6 +112,7 @@ type Tgbot struct {
 	serverService  ServerService
 	xrayService    XrayService
 	lastStatus     *Status
+	panelCreates   sync.Map
 }
 
 // NewTgbot creates a new Tgbot instance.
@@ -523,6 +524,10 @@ func (t *Tgbot) OnReceive() {
 		}, th.AnyCallbackQueryWithMessage())
 
 		h.HandleMessage(func(ctx *th.Context, message telego.Message) error {
+			if message.From != nil && message.Chat.Type == "private" && message.Chat.ID == message.From.ID &&
+				checkAdmin(message.From.ID) && t.handlePanelClientName(message.Chat.ID, message.Text) {
+				return nil
+			}
 			if userState, exists := userStates[message.Chat.ID]; exists {
 				switch userState {
 				case "awaiting_id":
@@ -684,6 +689,11 @@ func (t *Tgbot) answerCommand(message *telego.Message, chatId int64, isAdmin boo
 
 	command, _, commandArgs := tu.ParseCommand(message.Text)
 	if isAdmin && message.Chat.Type == "private" && chatId == message.From.ID {
+		t.panelCreates.Delete(chatId)
+		if command == "cancel" {
+			t.SendMsgToTgbot(chatId, "عملیات لغو شد.")
+			return
+		}
 		for _, entry := range panelMenuCommands {
 			if command == entry.command.Command {
 				t.runPanelMenuAction(chatId, entry.action)
@@ -797,6 +807,13 @@ func (t *Tgbot) answerCallback(callbackQuery *telego.CallbackQuery, isAdmin bool
 	chatId := callbackQuery.Message.GetChat().ID
 
 	action := callbackQuery.Data
+	if strings.HasPrefix(action, "pc:") {
+		if isAdmin && callbackQuery.Message.GetChat().Type == "private" && chatId == callbackQuery.From.ID {
+			t.sendCallbackAnswerTgBot(callbackQuery.ID, "")
+			t.handlePanelClientAction(chatId, action)
+		}
+		return
+	}
 	if slices.ContainsFunc(panelMenuCommands, func(entry panelMenuCommand) bool { return entry.action == action }) ||
 		slices.Contains([]string{"panel_restore", "panel_admin_list", "panel_client_stats", "panel_admin_reports", "inbounds", "commands"}, action) {
 		if isAdmin && callbackQuery.Message.GetChat().Type == "private" && chatId == callbackQuery.From.ID {
@@ -2288,29 +2305,7 @@ func (t *Tgbot) runPanelMenuAction(chatId int64, action string) {
 	case "panel_restore":
 		t.SendMsgToTgbot(chatId, "برای بازیابی، فایل پایگاه داده را از بخش پشتیبان‌گیری در پنل وب وارد کنید.")
 	case "add_client":
-		// assign default values to clients variables
-		client_Id = uuid.New().String()
-		client_Flow = ""
-		client_Email = t.randomLowerAndNum(8)
-		client_LimitIP = 0
-		client_TotalGB = 0
-		client_ExpiryTime = 0
-		client_Enable = true
-		client_TgID = ""
-		client_SubID = t.randomLowerAndNum(16)
-		client_Comment = ""
-		client_Reset = 0
-		client_Security = "auto"
-		client_ShPassword = t.randomShadowSocksPassword()
-		client_TrPassword = t.randomLowerAndNum(10)
-		client_Method = ""
-
-		inbounds, err := t.getInboundsAddClient()
-		if err != nil {
-			t.SendMsgToTgbot(chatId, err.Error())
-			return
-		}
-		t.SendMsgToTgbot(chatId, t.I18nBot("tgbot.answers.chooseInbound"), inbounds)
+		t.startPanelClientCreation(chatId)
 	case "panel_admin_reports", "panel_client_stats":
 		t.sendClientStats(chatId, action == "panel_admin_reports")
 	case "inbounds":

@@ -22,6 +22,7 @@ require (
 	github.com/valyala/fasthttp v1.70.0
 	github.com/xlzd/gotp v0.1.0
 	github.com/xtls/xray-core v1.260327.0
+	github.com/yaa110/go-persian-calendar v1.3.0
 	go.uber.org/atomic v1.11.0
 	golang.org/x/crypto v0.50.0
 	golang.org/x/sys v0.43.0

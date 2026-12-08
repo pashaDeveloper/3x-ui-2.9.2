@@ -204,4 +204,5 @@ type Client struct {
 	Reset      int    `json:"reset" form:"reset"`           // Reset period in days
 	CreatedAt  int64  `json:"created_at,omitempty"`         // Creation timestamp
 	UpdatedAt  int64  `json:"updated_at,omitempty"`         // Last update timestamp
+	RenewedAt  int64  `json:"renewed_at,omitempty"`         // Last manual expiry extension
 }

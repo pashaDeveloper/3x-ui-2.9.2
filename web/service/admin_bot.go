@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"html"
 	"slices"
@@ -609,15 +610,23 @@ func adminBotOnlineClients(adminID int, service *InboundService) string {
 }
 
 func adminBotCreateClient(admin model.User, service *InboundService, id int, email string, preset ClientPreset) string {
+	if err := createBotProxyClient(admin, service, id, email, preset); err != nil {
+		return err.Error()
+	}
+	return fmt.Sprintf("مشتری %s به ورودی %d اضافه شد.", email, id)
+}
+
+func createBotProxyClient(admin model.User, service *InboundService, id int, email string, preset ClientPreset) error {
 	if id <= 0 || utf8.RuneCountInString(email) > 150 {
-		return "شناسهٔ ورودی یا نام مشتری معتبر نیست."
+		return errors.New("شناسهٔ ورودی یا نام مشتری معتبر نیست.")
 	}
 	inbound, err := service.GetInbound(id)
 	if err != nil || inbound == nil || !admin.CanAccessInbound(*inbound) {
-		return "این ورودی در دسترس شما نیست."
+		return errors.New("این ورودی در دسترس شما نیست.")
 	}
 	credential := uuid.New().String()
-	client := model.Client{Email: email, Enable: true, SubID: uuid.New().String()}
+	now := time.Now()
+	client := model.Client{Email: email, Enable: true, SubID: uuid.New().String(), CreatedAt: now.UnixMilli()}
 	switch inbound.Protocol {
 	case model.VMESS:
 		client.ID, client.Security = credential, "auto"
@@ -630,24 +639,24 @@ func adminBotCreateClient(admin model.User, service *InboundService, id int, ema
 	case model.Hysteria:
 		client.Auth = credential
 	default:
-		return "افزودن مشتری برای پروتکل این ورودی از طریق ربات ممکن نیست."
+		return errors.New("افزودن مشتری برای پروتکل این ورودی از طریق ربات ممکن نیست.")
 	}
 	client.TotalGB = preset.VolumeGB << 30
 	if preset.Days != 0 {
-		client.ExpiryTime = time.Now().Add(time.Duration(preset.Days) * 24 * time.Hour).UnixMilli()
+		client.ExpiryTime = now.Add(time.Duration(preset.Days) * 24 * time.Hour).UnixMilli()
 	}
 	settings, err := json.Marshal(map[string][]model.Client{"clients": {client}})
 	if err != nil {
-		return "آماده‌سازی اطلاعات مشتری ممکن نشد."
+		return errors.New("آماده‌سازی اطلاعات مشتری ممکن نشد.")
 	}
 	restart, err := service.AddInboundClient(&model.Inbound{Id: id, Settings: string(settings)}, admin.Id)
 	if err != nil {
-		return "افزودن مشتری ممکن نشد. نام مشتری و تنظیمات ورودی را بررسی کنید."
+		return errors.New("افزودن مشتری ممکن نشد. نام مشتری و تنظیمات ورودی را بررسی کنید.")
 	}
 	if restart {
 		(&XrayService{}).SetToNeedRestart()
 	}
-	return fmt.Sprintf("مشتری %s به ورودی %d اضافه شد.", email, id)
+	return nil
 }
 
 func adminBotClientLabel(email string, enabled bool) string {
