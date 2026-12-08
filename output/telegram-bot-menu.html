@@ -1,0 +1,90 @@
+<div id="telegram-bot-menu-preview" class="viz-dotted-background" lang="fa">
+  <section class="bot-preview" aria-label="پیش‌نمایش ربات مدیریت پنل">
+    <header class="bot-heading" dir="rtl"><span aria-hidden="true">🤖</span> ربات مدیریت پنل</header>
+    <div class="bot-chat">
+      <p dir="rtl">یکی از گزینه‌ها را انتخاب کنید.</p>
+      <div class="bot-grid" aria-label="منوی پیام ربات">
+        <button class="full" data-view="add">ساخت حساب ➕</button>
+        <button data-view="users">لیست کاربران 👤</button><button data-view="search">جستجو 🔎</button>
+        <button data-view="stats">آمار 📊</button><button data-view="inbounds">اینباندها 🔌</button>
+        <button data-view="admin">آمار مدیران 👥</button><button data-view="guide">راهنما 📖</button>
+        <button class="full" data-view="backup">Backup / Restore</button>
+      </div>
+      <div class="bot-detail" hidden aria-live="polite"></div>
+    </div>
+    <div class="bot-footer">
+      <div id="bot-command-preview" class="bot-commands" hidden>
+        <button data-view="add"><code>/add_client</code><span>ساخت حساب</span></button>
+        <button data-view="users"><code>/users</code><span>لیست کاربران</span></button>
+        <button data-view="search"><code>/search</code><span>جستجو</span></button>
+        <button data-view="stats"><code>/stats</code><span>آمار</span></button>
+        <button data-view="inbounds"><code>/inbounds</code><span>اینباندها</span></button>
+        <button data-view="admin"><code>/admin_stats</code><span>آمار مدیران</span></button>
+        <button data-view="guide"><code>/guide</code><span>راهنما</span></button>
+        <button data-view="backup"><code>/backup</code><span>Backup / Restore</span></button>
+      </div>
+      <button class="bot-menu" aria-expanded="false" aria-controls="bot-command-preview">☰ منو</button>
+      <span class="bot-placeholder" dir="rtl">پیام</span>
+    </div>
+  </section>
+</div>
+<style>
+  #telegram-bot-menu-preview { padding: 18px 10px; }
+  #telegram-bot-menu-preview .bot-preview { color: #eef5ff; background: #101923; font: 14px/1.5 Tahoma, sans-serif; max-width: 410px; margin: auto; overflow: hidden; border-radius: 20px; }
+  #telegram-bot-menu-preview .bot-heading { background: #192937; padding: 12px 16px; display: flex; align-items: center; gap: 10px; }
+  #telegram-bot-menu-preview .bot-heading span { background: #23465d; border-radius: 50%; display: grid; place-items: center; width: 36px; height: 36px; }
+  #telegram-bot-menu-preview .bot-chat { padding: 14px; }
+  #telegram-bot-menu-preview p { margin: 0 0 5px; background: #192937; padding: 10px 12px; border-radius: 12px; }
+  #telegram-bot-menu-preview .bot-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px; }
+  #telegram-bot-menu-preview .full { grid-column: 1 / -1; }
+  #telegram-bot-menu-preview button { color: inherit; background: #223546; border: 0; border-radius: 7px; padding: 8px; min-height: 44px; cursor: pointer; font: inherit; }
+  #telegram-bot-menu-preview button:hover { background: #2b465c; }
+  #telegram-bot-menu-preview button:focus-visible { outline: 2px solid #85ccff; outline-offset: -2px; }
+  #telegram-bot-menu-preview .bot-detail { background: #192937; margin-top: 10px; padding: 10px 12px; border-radius: 12px; text-align: right; }
+  #telegram-bot-menu-preview .bot-detail .bot-grid { margin-top: 7px; }
+  #telegram-bot-menu-preview .bot-footer { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; background: #192937; padding: 8px 14px; }
+  #telegram-bot-menu-preview .bot-commands { width: 100%; }
+  #telegram-bot-menu-preview .bot-commands button { width: 100%; display: flex; justify-content: space-between; gap: 7px; margin-bottom: 3px; align-items: center; }
+  #telegram-bot-menu-preview .bot-commands code { color: #9dd5ff; }
+  #telegram-bot-menu-preview .bot-menu { background: #2874a5; min-width: 75px; }
+  #telegram-bot-menu-preview .bot-placeholder { color: #a9bacb; flex: 1; padding-inline: 8px; }
+</style>
+<script>
+  (() => {
+    const root = document.getElementById('telegram-bot-menu-preview');
+    const detail = root.querySelector('.bot-detail');
+    const menu = root.querySelector('.bot-menu');
+    const commands = root.querySelector('.bot-commands');
+    const panels = {
+      users: 'لیست کاربران<div class="bot-grid"><button class="full" data-view="manage">مدیریت کاربران</button><button data-view="expired">کاربران منقضی</button><button data-view="debt">کاربران بدهکار</button><button class="full" data-view="online">کاربران آنلاین</button></div>',
+      backup: 'Backup / Restore<div class="bot-grid"><button data-view="download">دریافت بکاپ</button><button data-view="restore">بازیابی</button></div>',
+      add: 'اینباند حساب جدید را انتخاب کنید.',
+      search: 'نام کاربر را برای جستجو بفرستید.',
+      stats: 'آمار کل مشتریان',
+      inbounds: 'فهرست اینباندها',
+      admin: 'آمار مشتریان به تفکیک مدیر',
+      guide: 'راهنمای دستورات و ابزارهای مدیریت',
+      manage: 'اینباند کاربران را انتخاب کنید.',
+      expired: 'فهرست کاربران منقضی',
+      debt: 'فهرست کاربران بدهکار',
+      online: 'فهرست کاربران آنلاین',
+      download: 'دریافت فایل پشتیبان',
+      restore: 'فایل پایگاه داده را از بخش پشتیبان‌گیری در پنل وب وارد کنید.'
+    };
+    function showCommands(visible) {
+      commands.hidden = !visible;
+      menu.setAttribute('aria-expanded', String(visible));
+    }
+    menu.addEventListener('click', () => showCommands(commands.hidden));
+    root.addEventListener('click', event => {
+      const option = event.target.closest('button[data-view]');
+      if (!option) return;
+      detail.innerHTML = panels[option.dataset.view];
+      detail.hidden = false;
+      if (commands.contains(option)) {
+        showCommands(false);
+        menu.focus();
+      }
+    });
+  })();
+</script>

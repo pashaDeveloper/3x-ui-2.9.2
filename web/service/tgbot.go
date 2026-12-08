@@ -281,6 +281,35 @@ func (t *Tgbot) trySetBotCommands(bot *telego.Bot) {
 	if err != nil {
 		logger.Warning("Failed to set bot commands:", err)
 	}
+	commands := make([]telego.BotCommand, 0, len(panelMenuCommands))
+	for _, entry := range panelMenuCommands {
+		commands = append(commands, entry.command)
+	}
+	for _, id := range adminIds {
+		err := bot.SetMyCommands(context.Background(), &telego.SetMyCommandsParams{
+			Scope:    &telego.BotCommandScopeChat{ChatID: telego.ChatID{ID: id}},
+			Commands: commands,
+		})
+		if err != nil {
+			logger.Warning("Failed to set panel administrator bot commands:", err)
+		}
+	}
+}
+
+type panelMenuCommand struct {
+	command telego.BotCommand
+	action  string
+}
+
+var panelMenuCommands = []panelMenuCommand{
+	{telego.BotCommand{Command: "add_client", Description: "ساخت حساب ➕"}, "add_client"},
+	{telego.BotCommand{Command: "users", Description: "لیست کاربران 👤"}, "panel_users"},
+	{telego.BotCommand{Command: "search", Description: "جستجو 🔎"}, "panel_search"},
+	{telego.BotCommand{Command: "stats", Description: "آمار 📊"}, "panel_client_stats"},
+	{telego.BotCommand{Command: "inbounds", Description: "اینباندها 🔌"}, "inbounds"},
+	{telego.BotCommand{Command: "admin_stats", Description: "آمار مدیران 👥"}, "panel_admin_reports"},
+	{telego.BotCommand{Command: "guide", Description: "راهنما 📖"}, "commands"},
+	{telego.BotCommand{Command: "backup", Description: "Backup / Restore"}, "panel_backup"},
 }
 
 // createRobustFastHTTPClient creates a fasthttp.Client with proper connection handling
@@ -656,6 +685,14 @@ func (t *Tgbot) answerCommand(message *telego.Message, chatId int64, isAdmin boo
 	msg, onlyMessage := "", false
 
 	command, _, commandArgs := tu.ParseCommand(message.Text)
+	if isAdmin && message.Chat.Type == "private" && chatId == message.From.ID {
+		for _, entry := range panelMenuCommands {
+			if command == entry.command.Command {
+				t.runPanelMenuAction(chatId, entry.action)
+				return
+			}
+		}
+	}
 
 	// Helper function to handle unknown commands.
 	handleUnknownCommand := func() {
@@ -760,6 +797,15 @@ func (t *Tgbot) randomShadowSocksPassword() string {
 // answerCallback processes callback queries from inline keyboards.
 func (t *Tgbot) answerCallback(callbackQuery *telego.CallbackQuery, isAdmin bool) {
 	chatId := callbackQuery.Message.GetChat().ID
+
+	action := callbackQuery.Data
+	if action == "panel_restore" || slices.ContainsFunc(panelMenuCommands, func(entry panelMenuCommand) bool { return entry.action == action }) {
+		if isAdmin && callbackQuery.Message.GetChat().Type == "private" && chatId == callbackQuery.From.ID {
+			t.sendCallbackAnswerTgBot(callbackQuery.ID, "")
+			t.runPanelMenuAction(chatId, action)
+		}
+		return
+	}
 
 	if isAdmin {
 		// get query from hash storage
@@ -1650,25 +1696,19 @@ func (t *Tgbot) answerCallback(callbackQuery *telego.CallbackQuery, isAdmin bool
 		}
 		t.sendCallbackAnswerTgBot(callbackQuery.ID, "")
 		t.sendPanelClientList(chatId, 1, callbackQuery.Data == "panel_expired")
-	case "panel_admin_reports", "panel_client_stats":
-		if !isAdmin || callbackQuery.Message.GetChat().Type != "private" || chatId != callbackQuery.From.ID {
-			return
-		}
-		t.sendCallbackAnswerTgBot(callbackQuery.ID, "")
-		t.sendClientStats(chatId, callbackQuery.Data == "panel_admin_reports")
 	case "get_usage":
 		t.sendCallbackAnswerTgBot(callbackQuery.ID, t.I18nBot("tgbot.buttons.serverUsage"))
 		t.getServerUsage(chatId)
 	case "usage_refresh":
 		t.sendCallbackAnswerTgBot(callbackQuery.ID, t.I18nBot("tgbot.answers.successfulOperation"))
 		t.getServerUsage(chatId, callbackQuery.Message.GetMessageID())
-	case "inbounds":
-		t.sendCallbackAnswerTgBot(callbackQuery.ID, t.I18nBot("tgbot.buttons.getInbounds"))
-		t.SendMsgToTgbot(chatId, t.getInboundUsages())
 	case "deplete_soon":
 		t.sendCallbackAnswerTgBot(callbackQuery.ID, t.I18nBot("tgbot.buttons.depleteSoon"))
 		t.getExhausted(chatId)
 	case "get_backup":
+		if !isAdmin || callbackQuery.Message.GetChat().Type != "private" || chatId != callbackQuery.From.ID {
+			return
+		}
 		t.sendCallbackAnswerTgBot(callbackQuery.ID, t.I18nBot("tgbot.buttons.dbBackup"))
 		t.sendBackup(chatId)
 	case "get_banlogs":
@@ -1754,34 +1794,6 @@ func (t *Tgbot) answerCallback(callbackQuery *telego.CallbackQuery, isAdmin bool
 	case "onlines_refresh":
 		t.sendCallbackAnswerTgBot(callbackQuery.ID, t.I18nBot("tgbot.answers.successfulOperation"))
 		t.onlineClients(chatId, callbackQuery.Message.GetMessageID())
-	case "commands":
-		t.sendCallbackAnswerTgBot(callbackQuery.ID, t.I18nBot("tgbot.buttons.commands"))
-		t.SendMsgToTgbot(chatId, t.I18nBot("tgbot.commands.helpAdminCommands"))
-	case "add_client":
-		// assign default values to clients variables
-		client_Id = uuid.New().String()
-		client_Flow = ""
-		client_Email = t.randomLowerAndNum(8)
-		client_LimitIP = 0
-		client_TotalGB = 0
-		client_ExpiryTime = 0
-		client_Enable = true
-		client_TgID = ""
-		client_SubID = t.randomLowerAndNum(16)
-		client_Comment = ""
-		client_Reset = 0
-		client_Security = "auto"
-		client_ShPassword = t.randomShadowSocksPassword()
-		client_TrPassword = t.randomLowerAndNum(10)
-		client_Method = ""
-
-		inbounds, err := t.getInboundsAddClient()
-		if err != nil {
-			t.sendCallbackAnswerTgBot(callbackQuery.ID, err.Error())
-			return
-		}
-		t.sendCallbackAnswerTgBot(callbackQuery.ID, t.I18nBot("tgbot.buttons.addClient"))
-		t.SendMsgToTgbot(chatId, t.I18nBot("tgbot.answers.chooseInbound"), inbounds)
 	case "add_client_ch_default_email":
 		t.deleteMessageTgBot(chatId, callbackQuery.Message.GetMessageID())
 		userStates[chatId] = "awaiting_email"
@@ -2232,48 +2244,82 @@ func checkAdmin(tgId int64) bool {
 	return false
 }
 
+func (t *Tgbot) runPanelMenuAction(chatId int64, action string) {
+	switch action {
+	case "panel_users":
+		t.SendMsgToTgbot(chatId, "لیست کاربران", tu.InlineKeyboard(
+			tu.InlineKeyboardRow(tu.InlineKeyboardButton(adminBotManageLabel).WithCallbackData("get_inbounds")),
+			tu.InlineKeyboardRow(
+				tu.InlineKeyboardButton("کاربران منقضی").WithCallbackData("panel_expired"),
+				tu.InlineKeyboardButton("کاربران بدهکار").WithCallbackData("panel_debt"),
+			),
+			tu.InlineKeyboardRow(tu.InlineKeyboardButton(adminBotOnlineLabel).WithCallbackData("onlines")),
+		))
+	case "panel_search":
+		t.SendMsgToTgbot(chatId, "نام کاربر را برای جستجو بفرستید.")
+	case "panel_backup":
+		t.SendMsgToTgbot(chatId, "Backup / Restore", tu.InlineKeyboard(
+			tu.InlineKeyboardRow(
+				tu.InlineKeyboardButton("دریافت بکاپ").WithCallbackData("get_backup"),
+				tu.InlineKeyboardButton("بازیابی").WithCallbackData("panel_restore"),
+			),
+		))
+	case "panel_restore":
+		t.SendMsgToTgbot(chatId, "برای بازیابی، فایل پایگاه داده را از بخش پشتیبان‌گیری در پنل وب وارد کنید.")
+	case "add_client":
+		// assign default values to clients variables
+		client_Id = uuid.New().String()
+		client_Flow = ""
+		client_Email = t.randomLowerAndNum(8)
+		client_LimitIP = 0
+		client_TotalGB = 0
+		client_ExpiryTime = 0
+		client_Enable = true
+		client_TgID = ""
+		client_SubID = t.randomLowerAndNum(16)
+		client_Comment = ""
+		client_Reset = 0
+		client_Security = "auto"
+		client_ShPassword = t.randomShadowSocksPassword()
+		client_TrPassword = t.randomLowerAndNum(10)
+		client_Method = ""
+
+		inbounds, err := t.getInboundsAddClient()
+		if err != nil {
+			t.SendMsgToTgbot(chatId, err.Error())
+			return
+		}
+		t.SendMsgToTgbot(chatId, t.I18nBot("tgbot.answers.chooseInbound"), inbounds)
+	case "panel_admin_reports", "panel_client_stats":
+		t.sendClientStats(chatId, action == "panel_admin_reports")
+	case "inbounds":
+		t.SendMsgToTgbot(chatId, t.getInboundUsages())
+	case "commands":
+		t.SendMsgToTgbot(chatId, t.I18nBot("tgbot.commands.helpAdminCommands"), t.adminToolsKeyboard())
+	}
+}
+
 // SendAnswer sends a response message with an inline keyboard to the specified chat.
 func (t *Tgbot) SendAnswer(chatId int64, msg string, isAdmin bool) {
 	numericKeyboard := tu.InlineKeyboard(
 		tu.InlineKeyboardRow(
-			tu.InlineKeyboardButton(adminBotAddLabel).WithCallbackData("add_client"),
+			tu.InlineKeyboardButton("ساخت حساب ➕").WithCallbackData("add_client"),
 		),
 		tu.InlineKeyboardRow(
-			tu.InlineKeyboardButton(adminBotManageLabel).WithCallbackData("get_inbounds"),
-			tu.InlineKeyboardButton(adminBotDebtLabel).WithCallbackData("panel_debt"),
+			tu.InlineKeyboardButton("لیست کاربران 👤").WithCallbackData("panel_users"),
+			tu.InlineKeyboardButton("جستجو 🔎").WithCallbackData("panel_search"),
 		),
 		tu.InlineKeyboardRow(
-			tu.InlineKeyboardButton("کاربران منقضی‌شده").WithCallbackData("panel_expired"),
+			tu.InlineKeyboardButton("آمار 📊").WithCallbackData("panel_client_stats"),
+			tu.InlineKeyboardButton("اینباندها 🔌").WithCallbackData("inbounds"),
 		),
 		tu.InlineKeyboardRow(
-			tu.InlineKeyboardButton(adminBotAdminsLabel).WithCallbackData("panel_admin_reports"),
-			tu.InlineKeyboardButton(adminBotStatsLabel).WithCallbackData("panel_client_stats"),
+			tu.InlineKeyboardButton("آمار مدیران 👥").WithCallbackData("panel_admin_reports"),
+			tu.InlineKeyboardButton("راهنما 📖").WithCallbackData("commands"),
 		),
 		tu.InlineKeyboardRow(
-			tu.InlineKeyboardButton(t.I18nBot("tgbot.buttons.SortedTrafficUsageReport")).WithCallbackData(t.encodeQuery("get_sorted_traffic_usage_report")),
+			tu.InlineKeyboardButton("Backup / Restore").WithCallbackData("panel_backup"),
 		),
-		tu.InlineKeyboardRow(
-			tu.InlineKeyboardButton(t.I18nBot("tgbot.buttons.serverUsage")).WithCallbackData(t.encodeQuery("get_usage")),
-			tu.InlineKeyboardButton(t.I18nBot("tgbot.buttons.ResetAllTraffics")).WithCallbackData(t.encodeQuery("reset_all_traffics")),
-		),
-		tu.InlineKeyboardRow(
-			tu.InlineKeyboardButton(t.I18nBot("tgbot.buttons.dbBackup")).WithCallbackData(t.encodeQuery("get_backup")),
-			tu.InlineKeyboardButton(t.I18nBot("tgbot.buttons.getBanLogs")).WithCallbackData(t.encodeQuery("get_banlogs")),
-		),
-		tu.InlineKeyboardRow(
-			tu.InlineKeyboardButton(t.I18nBot("tgbot.buttons.getInbounds")).WithCallbackData(t.encodeQuery("inbounds")),
-			tu.InlineKeyboardButton(t.I18nBot("tgbot.buttons.depleteSoon")).WithCallbackData(t.encodeQuery("deplete_soon")),
-		),
-		tu.InlineKeyboardRow(
-			tu.InlineKeyboardButton(t.I18nBot("tgbot.buttons.commands")).WithCallbackData(t.encodeQuery("commands")),
-			tu.InlineKeyboardButton(t.I18nBot("tgbot.buttons.onlines")).WithCallbackData(t.encodeQuery("onlines")),
-		),
-		tu.InlineKeyboardRow(
-			tu.InlineKeyboardButton(t.I18nBot("pages.settings.subSettings")).WithCallbackData(t.encodeQuery("admin_client_sub_links")),
-			tu.InlineKeyboardButton(t.I18nBot("subscription.individualLinks")).WithCallbackData(t.encodeQuery("admin_client_individual_links")),
-			tu.InlineKeyboardButton(t.I18nBot("qrCode")).WithCallbackData(t.encodeQuery("admin_client_qr_links")),
-		),
-		// TODOOOOOOOOOOOOOO: Add restart button here.
 	)
 	numericKeyboardClient := tu.InlineKeyboard(
 		tu.InlineKeyboardRow(
@@ -2296,6 +2342,29 @@ func (t *Tgbot) SendAnswer(chatId int64, msg string, isAdmin bool) {
 		ReplyMarkup = numericKeyboardClient
 	}
 	t.SendMsgToTgbot(chatId, msg, ReplyMarkup)
+}
+
+func (t *Tgbot) adminToolsKeyboard() *telego.InlineKeyboardMarkup {
+	return tu.InlineKeyboard(
+		tu.InlineKeyboardRow(
+			tu.InlineKeyboardButton(t.I18nBot("tgbot.buttons.SortedTrafficUsageReport")).WithCallbackData(t.encodeQuery("get_sorted_traffic_usage_report")),
+		),
+		tu.InlineKeyboardRow(
+			tu.InlineKeyboardButton(t.I18nBot("tgbot.buttons.serverUsage")).WithCallbackData(t.encodeQuery("get_usage")),
+			tu.InlineKeyboardButton(t.I18nBot("tgbot.buttons.ResetAllTraffics")).WithCallbackData(t.encodeQuery("reset_all_traffics")),
+		),
+		tu.InlineKeyboardRow(
+			tu.InlineKeyboardButton(t.I18nBot("tgbot.buttons.getBanLogs")).WithCallbackData(t.encodeQuery("get_banlogs")),
+		),
+		tu.InlineKeyboardRow(
+			tu.InlineKeyboardButton(t.I18nBot("tgbot.buttons.depleteSoon")).WithCallbackData(t.encodeQuery("deplete_soon")),
+		),
+		tu.InlineKeyboardRow(
+			tu.InlineKeyboardButton(t.I18nBot("pages.settings.subSettings")).WithCallbackData(t.encodeQuery("admin_client_sub_links")),
+			tu.InlineKeyboardButton(t.I18nBot("subscription.individualLinks")).WithCallbackData(t.encodeQuery("admin_client_individual_links")),
+			tu.InlineKeyboardButton(t.I18nBot("qrCode")).WithCallbackData(t.encodeQuery("admin_client_qr_links")),
+		),
+	)
 }
 
 // SendMsgToTgbot sends a message to the Telegram bot with optional reply markup.
