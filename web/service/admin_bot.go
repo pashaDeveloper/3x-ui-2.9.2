@@ -23,7 +23,9 @@ import (
 )
 
 const (
-	adminBotAddLabel     = "افزودن مشتری"
+	adminBotAddLabel     = "ساخت کاربر"
+	adminBotManageLabel  = "مدیریت کاربران"
+	adminBotDebtLabel    = "لیست کاربران بدهکار"
 	adminBotSupportLabel = "دریافت پشتیبانی"
 	adminBotOnlineLabel  = "کاربران آنلاین"
 	adminBotSystemLabel  = "وضعیت سیستم"
@@ -93,7 +95,9 @@ func receiveAdminBot(ctx context.Context, adminID int, token string) {
 	}
 	menu := &telego.ReplyKeyboardMarkup{
 		Keyboard: [][]telego.KeyboardButton{
-			{{Text: adminBotAddLabel}, {Text: adminBotSupportLabel}},
+			{{Text: adminBotAddLabel}},
+			{{Text: adminBotManageLabel}, {Text: adminBotDebtLabel}},
+			{{Text: adminBotSupportLabel}},
 			{{Text: adminBotOnlineLabel}, {Text: adminBotSystemLabel}},
 			{{Text: adminBotStatsLabel}},
 		},
@@ -116,7 +120,7 @@ func receiveAdminBot(ctx context.Context, adminID int, token string) {
 		switch input {
 		case adminBotAddLabel:
 			addingClient = true
-		case adminBotSupportLabel, adminBotOnlineLabel, adminBotSystemLabel, adminBotStatsLabel:
+		case adminBotSupportLabel, adminBotOnlineLabel, adminBotSystemLabel, adminBotStatsLabel, adminBotManageLabel, adminBotDebtLabel:
 			addingClient = false
 		default:
 			if strings.HasPrefix(input, "/") {
@@ -138,6 +142,10 @@ func receiveAdminBot(ctx context.Context, adminID int, token string) {
 func adminBotCommand(admin model.User, text string) string {
 	inbounds := InboundService{}
 	switch text {
+	case adminBotManageLabel:
+		return "برای جستجو نام کاربر را بفرستید.\n/clients <inbound_id> [page]\n/status <email>\n/enable <email>\n/disable <email>\n\n" + adminBotCommand(admin, "/inbounds")
+	case adminBotDebtLabel:
+		return adminBotCommand(admin, "/debtors")
 	case adminBotAddLabel:
 		list := adminBotCommand(admin, "/inbounds")
 		if admin.UsesClientPresets() {
@@ -223,6 +231,29 @@ func adminBotCommand(admin model.User, text string) string {
 			lines.WriteString(line)
 		}
 		return lines.String()
+	case "/debtors":
+		list, err := inbounds.GetInbounds(admin.Id)
+		if err != nil {
+			return "دریافت لیست کاربران بدهکار ممکن نشد."
+		}
+		page := 1
+		if len(args) == 2 {
+			page, _ = strconv.Atoi(args[1])
+		}
+		clients, pages := botDebtorPage(list, page)
+		if len(clients) == 0 {
+			return "کاربر بدهکاری در این صفحه وجود ندارد."
+		}
+		var reply strings.Builder
+		fmt.Fprintf(&reply, "%s · %d/%d\n", adminBotDebtLabel, page, pages)
+		for _, client := range clients {
+			name := []rune(client.Email)
+			fmt.Fprintf(&reply, "%s · %d دوره\n", string(name[:min(150, len(name))]), client.DebtPeriods)
+		}
+		if page < pages {
+			fmt.Fprintf(&reply, "\nصفحهٔ بعد /debtors %d", page+1)
+		}
+		return reply.String()
 	case "/clients":
 		if len(args) < 2 || len(args) > 3 {
 			return "Usage: /clients <inbound_id> [page]"
@@ -263,17 +294,17 @@ func adminBotCommand(admin model.User, text string) string {
 			return "Client unavailable."
 		}
 		if args[0] == "/status" {
-			return adminBotClientLabel(traffic.Email, traffic.Enable)
+			return adminBotClientLabel(traffic.Email, traffic.Enable) + "\nآخرین اتصال: " + botLastConnection(traffic.LastOnline)
 		}
 		enable := args[0] == "/enable"
-		_, restart, err := inbounds.updateClientEnable(inbound, traffic.Email, &enable)
+		enabled, restart, err := inbounds.updateClientEnable(inbound, traffic.Email, &enable)
 		if err != nil {
 			return "Unable to update client."
 		}
 		if restart {
 			(&XrayService{}).SetToNeedRestart()
 		}
-		return adminBotClientLabel(traffic.Email, enable)
+		return adminBotClientLabel(traffic.Email, enabled)
 	default:
 		if strings.HasPrefix(text, "/") {
 			return ""

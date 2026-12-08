@@ -247,7 +247,7 @@ func centralBotReply(admin model.User, job centralBotJob) string {
 	}
 	switch action {
 	case "menu", "/start", "/menu", "/help":
-		return "مدیریت 3x-ui\n\n/clients <inbound_id> [page]\n/add_client <inbound_id> <email>\n/status <email>\n/enable <email>\n/disable <email>"
+		return "مدیریت 3x-ui\n\n/add_client <inbound_id> <email>\n/clients <inbound_id> [page]\n/debtors [page]\n/status <email>\n/enable <email>\n/disable <email>"
 	case "/stats":
 		if !admin.IsSuperuser {
 			return adminBotCommand(admin, action)

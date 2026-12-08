@@ -773,6 +773,13 @@ func (t *Tgbot) answerCallback(callbackQuery *telego.CallbackQuery, isAdmin bool
 		if len(dataArray) >= 2 && len(dataArray[1]) > 0 {
 			email := dataArray[1]
 			switch dataArray[0] {
+			case "panel_debt", "panel_expired":
+				if callbackQuery.Message.GetChat().Type != "private" || chatId != callbackQuery.From.ID {
+					return
+				}
+				page, _ := strconv.Atoi(dataArray[1])
+				t.sendCallbackAnswerTgBot(callbackQuery.ID, "")
+				t.sendPanelClientList(chatId, page, dataArray[0] == "panel_expired", callbackQuery.Message.GetMessageID())
 			case "get_clients_for_sub":
 				inboundId := dataArray[1]
 				inboundIdInt, err := strconv.Atoi(inboundId)
@@ -1509,18 +1516,25 @@ func (t *Tgbot) answerCallback(callbackQuery *telego.CallbackQuery, isAdmin bool
 				} else {
 					t.sendCallbackAnswerTgBot(callbackQuery.ID, t.I18nBot("tgbot.answers.errorOperation"))
 				}
-			case "toggle_enable":
+			case "toggle_enable", "enable_client", "disable_client":
 				inlineKeyboard := tu.InlineKeyboard(
 					tu.InlineKeyboardRow(
 						tu.InlineKeyboardButton(t.I18nBot("tgbot.buttons.cancel")).WithCallbackData(t.encodeQuery("client_cancel "+email)),
 					),
 					tu.InlineKeyboardRow(
-						tu.InlineKeyboardButton(t.I18nBot("tgbot.buttons.confirmToggle")).WithCallbackData(t.encodeQuery("toggle_enable_c "+email)),
+						tu.InlineKeyboardButton(t.I18nBot("tgbot.buttons.confirmToggle")).WithCallbackData(t.encodeQuery(dataArray[0]+"_c "+email)),
 					),
 				)
 				t.editMessageCallbackTgBot(chatId, callbackQuery.Message.GetMessageID(), inlineKeyboard)
-			case "toggle_enable_c":
-				enabled, needRestart, err := t.inboundService.ToggleClientEnableByEmail(email)
+			case "toggle_enable_c", "enable_client_c", "disable_client_c":
+				enabled := dataArray[0] == "enable_client_c"
+				var needRestart bool
+				var err error
+				if dataArray[0] == "toggle_enable_c" {
+					enabled, needRestart, err = t.inboundService.ToggleClientEnableByEmail(email)
+				} else {
+					_, needRestart, err = t.inboundService.SetClientEnableByEmail(email, enabled)
+				}
 				if needRestart {
 					t.xrayService.SetToNeedRestart()
 				}
@@ -1630,6 +1644,12 @@ func (t *Tgbot) answerCallback(callbackQuery *telego.CallbackQuery, isAdmin bool
 	}
 
 	switch callbackQuery.Data {
+	case "panel_debt", "panel_expired":
+		if !isAdmin || callbackQuery.Message.GetChat().Type != "private" || chatId != callbackQuery.From.ID {
+			return
+		}
+		t.sendCallbackAnswerTgBot(callbackQuery.ID, "")
+		t.sendPanelClientList(chatId, 1, callbackQuery.Data == "panel_expired")
 	case "panel_admin_reports", "panel_client_stats":
 		if !isAdmin || callbackQuery.Message.GetChat().Type != "private" || chatId != callbackQuery.From.ID {
 			return
@@ -2216,6 +2236,16 @@ func checkAdmin(tgId int64) bool {
 func (t *Tgbot) SendAnswer(chatId int64, msg string, isAdmin bool) {
 	numericKeyboard := tu.InlineKeyboard(
 		tu.InlineKeyboardRow(
+			tu.InlineKeyboardButton(adminBotAddLabel).WithCallbackData("add_client"),
+		),
+		tu.InlineKeyboardRow(
+			tu.InlineKeyboardButton(adminBotManageLabel).WithCallbackData("get_inbounds"),
+			tu.InlineKeyboardButton(adminBotDebtLabel).WithCallbackData("panel_debt"),
+		),
+		tu.InlineKeyboardRow(
+			tu.InlineKeyboardButton("کاربران منقضی‌شده").WithCallbackData("panel_expired"),
+		),
+		tu.InlineKeyboardRow(
 			tu.InlineKeyboardButton(adminBotAdminsLabel).WithCallbackData("panel_admin_reports"),
 			tu.InlineKeyboardButton(adminBotStatsLabel).WithCallbackData("panel_client_stats"),
 		),
@@ -2237,10 +2267,6 @@ func (t *Tgbot) SendAnswer(chatId int64, msg string, isAdmin bool) {
 		tu.InlineKeyboardRow(
 			tu.InlineKeyboardButton(t.I18nBot("tgbot.buttons.commands")).WithCallbackData(t.encodeQuery("commands")),
 			tu.InlineKeyboardButton(t.I18nBot("tgbot.buttons.onlines")).WithCallbackData(t.encodeQuery("onlines")),
-		),
-		tu.InlineKeyboardRow(
-			tu.InlineKeyboardButton(t.I18nBot("tgbot.buttons.allClients")).WithCallbackData(t.encodeQuery("get_inbounds")),
-			tu.InlineKeyboardButton(t.I18nBot("tgbot.buttons.addClient")).WithCallbackData(t.encodeQuery("add_client")),
 		),
 		tu.InlineKeyboardRow(
 			tu.InlineKeyboardButton(t.I18nBot("pages.settings.subSettings")).WithCallbackData(t.encodeQuery("admin_client_sub_links")),
@@ -3086,11 +3112,9 @@ func (t *Tgbot) clientInfoMsg(
 	}
 
 	status := t.I18nBot("tgbot.offline")
-	isOnline := false
 	if p.IsRunning() {
 		if slices.Contains(p.GetOnlineClients(), traffic.Email) {
 			status = t.I18nBot("tgbot.online")
-			isOnline = true
 		}
 	}
 
@@ -3101,9 +3125,7 @@ func (t *Tgbot) clientInfoMsg(
 	}
 	if printOnline {
 		output += t.I18nBot("tgbot.messages.online", "Status=="+status)
-		if !isOnline && traffic.LastOnline > 0 {
-			output += t.I18nBot("tgbot.messages.lastOnline", "Time=="+time.UnixMilli(traffic.LastOnline).Format("2006-01-02 15:04:05"))
-		}
+		output += t.I18nBot("tgbot.messages.lastOnline", "Time=="+botLastConnection(traffic.LastOnline))
 	}
 	if printActive {
 		output += t.I18nBot("tgbot.messages.active", "Enable=="+active)
@@ -3299,6 +3321,12 @@ func (t *Tgbot) searchClient(chatId int64, email string, messageID ...int) {
 	}
 
 	output := t.clientInfoMsg(traffic, true, true, true, true, true, true)
+	toggleLabel := "فعال کردن"
+	toggleAction := "enable_client "
+	if traffic.Enable {
+		toggleLabel = "غیرفعال کردن"
+		toggleAction = "disable_client "
+	}
 
 	inlineKeyboard := tu.InlineKeyboard(
 		tu.InlineKeyboardRow(
@@ -3319,7 +3347,7 @@ func (t *Tgbot) searchClient(chatId int64, email string, messageID ...int) {
 			tu.InlineKeyboardButton(t.I18nBot("tgbot.buttons.setTGUser")).WithCallbackData(t.encodeQuery("tg_user "+email)),
 		),
 		tu.InlineKeyboardRow(
-			tu.InlineKeyboardButton(t.I18nBot("tgbot.buttons.toggle")).WithCallbackData(t.encodeQuery("toggle_enable "+email)),
+			tu.InlineKeyboardButton(toggleLabel).WithCallbackData(t.encodeQuery(toggleAction+email)),
 		),
 	)
 	if len(messageID) > 0 {
