@@ -402,6 +402,32 @@ func collectBotStats() (botStats, error) {
 	return stats, nil
 }
 
+func (t *Tgbot) sendPanelAdminList(chatID int64) {
+	var admins []model.User
+	err := database.GetDB().Select("username", "allowed_inbound_ids", "is_superuser").
+		Order("is_superuser DESC, username, id").Find(&admins).Error
+	if err != nil {
+		t.SendMsgToTgbot(chatID, "دریافت فهرست مدیران ممکن نشد.")
+		return
+	}
+	if len(admins) == 0 {
+		t.SendMsgToTgbot(chatID, "مدیری ثبت نشده است.")
+		return
+	}
+	var report strings.Builder
+	fmt.Fprintf(&report, "فهرست مدیران (%d)", len(admins))
+	for _, admin := range admins {
+		name := []rune(admin.Username)
+		fmt.Fprintf(&report, "\r\n\r\n%s", html.EscapeString(string(name[:min(150, len(name))])))
+		if admin.IsSuperuser {
+			report.WriteString(" · مدیر کل")
+		} else {
+			fmt.Fprintf(&report, " · ورودی‌های واگذارشده %d", len(admin.AllowedInboundIDs))
+		}
+	}
+	t.SendMsgToTgbot(chatID, report.String())
+}
+
 func (t *Tgbot) sendClientStats(chatID int64, byAdmin bool) {
 	stats, err := collectBotStats()
 	if err != nil {

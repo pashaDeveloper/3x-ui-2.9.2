@@ -4,24 +4,20 @@
     <div class="bot-chat">
       <p dir="rtl">یکی از گزینه‌ها را انتخاب کنید.</p>
       <div class="bot-grid" aria-label="منوی پیام ربات">
-        <button class="full" data-view="add">ساخت حساب ➕</button>
-        <button data-view="users">لیست کاربران 👤</button><button data-view="search">جستجو 🔎</button>
-        <button data-view="stats">آمار 📊</button><button data-view="inbounds">اینباندها 🔌</button>
-        <button data-view="admin">آمار مدیران 👥</button><button data-view="guide">راهنما 📖</button>
-        <button class="full" data-view="backup">Backup / Restore</button>
+        <button data-view="add">ساخت کاربر</button><button data-view="users">مدیریت کاربران</button>
+        <button data-view="search">جستجو</button><button data-view="stats">آمار</button>
+        <button data-view="members">مدیران پنل</button><button data-view="backup">پشتیبان‌گیری</button>
       </div>
       <div class="bot-detail" hidden aria-live="polite"></div>
     </div>
     <div class="bot-footer">
       <div id="bot-command-preview" class="bot-commands" hidden>
-        <button data-view="add"><code>/add_client</code><span>ساخت حساب</span></button>
-        <button data-view="users"><code>/users</code><span>لیست کاربران</span></button>
+        <button data-view="add"><code>/add_client</code><span>ساخت کاربر</span></button>
+        <button data-view="users"><code>/users</code><span>مدیریت کاربران</span></button>
         <button data-view="search"><code>/search</code><span>جستجو</span></button>
         <button data-view="stats"><code>/stats</code><span>آمار</span></button>
-        <button data-view="inbounds"><code>/inbounds</code><span>اینباندها</span></button>
-        <button data-view="admin"><code>/admin_stats</code><span>آمار مدیران</span></button>
-        <button data-view="guide"><code>/guide</code><span>راهنما</span></button>
-        <button data-view="backup"><code>/backup</code><span>Backup / Restore</span></button>
+        <button data-view="members"><code>/admins</code><span>مدیران پنل</span></button>
+        <button data-view="backup"><code>/backup</code><span>پشتیبان‌گیری</span></button>
       </div>
       <button class="bot-menu" aria-expanded="false" aria-controls="bot-command-preview">☰ منو</button>
       <span class="bot-placeholder" dir="rtl">پیام</span>
@@ -56,15 +52,18 @@
     const menu = root.querySelector('.bot-menu');
     const commands = root.querySelector('.bot-commands');
     const panels = {
-      users: 'لیست کاربران<div class="bot-grid"><button class="full" data-view="manage">مدیریت کاربران</button><button data-view="expired">کاربران منقضی</button><button data-view="debt">کاربران بدهکار</button><button class="full" data-view="online">کاربران آنلاین</button></div>',
-      backup: 'Backup / Restore<div class="bot-grid"><button data-view="download">دریافت بکاپ</button><button data-view="restore">بازیابی</button></div>',
+      users: 'مدیریت کاربران<div class="bot-grid"><button data-view="manage">لیست کاربران</button><button data-view="online">کاربران آنلاین</button><button data-view="expired">کاربران منقضی</button><button data-view="debt">کاربران بدهکار</button></div>',
+      backup: 'پشتیبان‌گیری<div class="bot-grid"><button data-view="download">دریافت بکاپ</button><button data-view="restore">بازیابی</button></div>',
       add: 'اینباند حساب جدید را انتخاب کنید.',
       search: 'نام کاربر را برای جستجو بفرستید.',
-      stats: 'آمار کل مشتریان',
-      inbounds: 'فهرست اینباندها',
+      stats: 'آمار<div class="bot-grid"><button data-view="system">وضعیت سیستم</button><button data-view="clientStats">آمار کاربران</button><button data-view="admin">آمار مدیران</button><button data-view="traffic">مصرف ترافیک</button></div>',
+      system: 'وضعیت سیستم',
+      clientStats: 'آمار کل مشتریان',
       admin: 'آمار مشتریان به تفکیک مدیر',
-      guide: 'راهنمای دستورات و ابزارهای مدیریت',
+      traffic: 'گزارش مصرف ترافیک',
       manage: 'اینباند کاربران را انتخاب کنید.',
+      members: 'مدیران پنل<div class="bot-grid"><button data-view="adminList">فهرست مدیران</button><button data-view="admin">آمار مدیران</button></div>',
+      adminList: 'فهرست مدیران و تعداد ورودی‌های واگذارشده',
       expired: 'فهرست کاربران منقضی',
       debt: 'فهرست کاربران بدهکار',
       online: 'فهرست کاربران آنلاین',

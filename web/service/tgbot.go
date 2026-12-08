@@ -302,14 +302,12 @@ type panelMenuCommand struct {
 }
 
 var panelMenuCommands = []panelMenuCommand{
-	{telego.BotCommand{Command: "add_client", Description: "ساخت حساب ➕"}, "add_client"},
-	{telego.BotCommand{Command: "users", Description: "لیست کاربران 👤"}, "panel_users"},
-	{telego.BotCommand{Command: "search", Description: "جستجو 🔎"}, "panel_search"},
-	{telego.BotCommand{Command: "stats", Description: "آمار 📊"}, "panel_client_stats"},
-	{telego.BotCommand{Command: "inbounds", Description: "اینباندها 🔌"}, "inbounds"},
-	{telego.BotCommand{Command: "admin_stats", Description: "آمار مدیران 👥"}, "panel_admin_reports"},
-	{telego.BotCommand{Command: "guide", Description: "راهنما 📖"}, "commands"},
-	{telego.BotCommand{Command: "backup", Description: "Backup / Restore"}, "panel_backup"},
+	{telego.BotCommand{Command: "add_client", Description: "ساخت کاربر"}, "add_client"},
+	{telego.BotCommand{Command: "users", Description: "مدیریت کاربران"}, "panel_users"},
+	{telego.BotCommand{Command: "search", Description: "جستجو"}, "panel_search"},
+	{telego.BotCommand{Command: "stats", Description: "آمار"}, "panel_stats"},
+	{telego.BotCommand{Command: "admins", Description: "مدیران پنل"}, "panel_members"},
+	{telego.BotCommand{Command: "backup", Description: "پشتیبان‌گیری"}, "panel_backup"},
 }
 
 // createRobustFastHTTPClient creates a fasthttp.Client with proper connection handling
@@ -799,7 +797,8 @@ func (t *Tgbot) answerCallback(callbackQuery *telego.CallbackQuery, isAdmin bool
 	chatId := callbackQuery.Message.GetChat().ID
 
 	action := callbackQuery.Data
-	if action == "panel_restore" || slices.ContainsFunc(panelMenuCommands, func(entry panelMenuCommand) bool { return entry.action == action }) {
+	if slices.ContainsFunc(panelMenuCommands, func(entry panelMenuCommand) bool { return entry.action == action }) ||
+		slices.Contains([]string{"panel_restore", "panel_admin_list", "panel_client_stats", "panel_admin_reports", "inbounds", "commands"}, action) {
 		if isAdmin && callbackQuery.Message.GetChat().Type == "private" && chatId == callbackQuery.From.ID {
 			t.sendCallbackAnswerTgBot(callbackQuery.ID, "")
 			t.runPanelMenuAction(chatId, action)
@@ -2247,18 +2246,40 @@ func checkAdmin(tgId int64) bool {
 func (t *Tgbot) runPanelMenuAction(chatId int64, action string) {
 	switch action {
 	case "panel_users":
-		t.SendMsgToTgbot(chatId, "لیست کاربران", tu.InlineKeyboard(
-			tu.InlineKeyboardRow(tu.InlineKeyboardButton(adminBotManageLabel).WithCallbackData("get_inbounds")),
+		t.SendMsgToTgbot(chatId, "مدیریت کاربران", tu.InlineKeyboard(
+			tu.InlineKeyboardRow(
+				tu.InlineKeyboardButton("لیست کاربران").WithCallbackData("get_inbounds"),
+				tu.InlineKeyboardButton(adminBotOnlineLabel).WithCallbackData("onlines"),
+			),
 			tu.InlineKeyboardRow(
 				tu.InlineKeyboardButton("کاربران منقضی").WithCallbackData("panel_expired"),
 				tu.InlineKeyboardButton("کاربران بدهکار").WithCallbackData("panel_debt"),
 			),
-			tu.InlineKeyboardRow(tu.InlineKeyboardButton(adminBotOnlineLabel).WithCallbackData("onlines")),
+		))
+	case "panel_members":
+		t.SendMsgToTgbot(chatId, "مدیران پنل", tu.InlineKeyboard(
+			tu.InlineKeyboardRow(
+				tu.InlineKeyboardButton("فهرست مدیران").WithCallbackData("panel_admin_list"),
+				tu.InlineKeyboardButton("آمار مدیران").WithCallbackData("panel_admin_reports"),
+			),
+		))
+	case "panel_admin_list":
+		t.sendPanelAdminList(chatId)
+	case "panel_stats":
+		t.SendMsgToTgbot(chatId, "آمار", tu.InlineKeyboard(
+			tu.InlineKeyboardRow(
+				tu.InlineKeyboardButton("وضعیت سیستم").WithCallbackData("get_usage"),
+				tu.InlineKeyboardButton("آمار کاربران").WithCallbackData("panel_client_stats"),
+			),
+			tu.InlineKeyboardRow(
+				tu.InlineKeyboardButton("آمار مدیران").WithCallbackData("panel_admin_reports"),
+				tu.InlineKeyboardButton("مصرف ترافیک").WithCallbackData("get_sorted_traffic_usage_report"),
+			),
 		))
 	case "panel_search":
 		t.SendMsgToTgbot(chatId, "نام کاربر را برای جستجو بفرستید.")
 	case "panel_backup":
-		t.SendMsgToTgbot(chatId, "Backup / Restore", tu.InlineKeyboard(
+		t.SendMsgToTgbot(chatId, "پشتیبان‌گیری", tu.InlineKeyboard(
 			tu.InlineKeyboardRow(
 				tu.InlineKeyboardButton("دریافت بکاپ").WithCallbackData("get_backup"),
 				tu.InlineKeyboardButton("بازیابی").WithCallbackData("panel_restore"),
@@ -2301,27 +2322,15 @@ func (t *Tgbot) runPanelMenuAction(chatId int64, action string) {
 
 // SendAnswer sends a response message with an inline keyboard to the specified chat.
 func (t *Tgbot) SendAnswer(chatId int64, msg string, isAdmin bool) {
-	numericKeyboard := tu.InlineKeyboard(
-		tu.InlineKeyboardRow(
-			tu.InlineKeyboardButton("ساخت حساب ➕").WithCallbackData("add_client"),
-		),
-		tu.InlineKeyboardRow(
-			tu.InlineKeyboardButton("لیست کاربران 👤").WithCallbackData("panel_users"),
-			tu.InlineKeyboardButton("جستجو 🔎").WithCallbackData("panel_search"),
-		),
-		tu.InlineKeyboardRow(
-			tu.InlineKeyboardButton("آمار 📊").WithCallbackData("panel_client_stats"),
-			tu.InlineKeyboardButton("اینباندها 🔌").WithCallbackData("inbounds"),
-		),
-		tu.InlineKeyboardRow(
-			tu.InlineKeyboardButton("آمار مدیران 👥").WithCallbackData("panel_admin_reports"),
-			tu.InlineKeyboardButton("راهنما 📖").WithCallbackData("commands"),
-		),
-		tu.InlineKeyboardRow(
-			tu.InlineKeyboardButton("Backup / Restore").WithCallbackData("panel_backup"),
-		),
-	)
-	numericKeyboardClient := tu.InlineKeyboard(
+	if isAdmin {
+		buttons := make([]telego.InlineKeyboardButton, 0, len(panelMenuCommands))
+		for _, entry := range panelMenuCommands {
+			buttons = append(buttons, tu.InlineKeyboardButton(entry.command.Description).WithCallbackData(entry.action))
+		}
+		t.SendMsgToTgbot(chatId, msg, tu.InlineKeyboardGrid(tu.InlineKeyboardCols(2, buttons...)))
+		return
+	}
+	clientKeyboard := tu.InlineKeyboard(
 		tu.InlineKeyboardRow(
 			tu.InlineKeyboardButton(t.I18nBot("tgbot.buttons.clientUsage")).WithCallbackData(t.encodeQuery("client_traffic")),
 			tu.InlineKeyboardButton(t.I18nBot("tgbot.buttons.commands")).WithCallbackData(t.encodeQuery("client_commands")),
@@ -2335,13 +2344,7 @@ func (t *Tgbot) SendAnswer(chatId int64, msg string, isAdmin bool) {
 		),
 	)
 
-	var ReplyMarkup telego.ReplyMarkup
-	if isAdmin {
-		ReplyMarkup = numericKeyboard
-	} else {
-		ReplyMarkup = numericKeyboardClient
-	}
-	t.SendMsgToTgbot(chatId, msg, ReplyMarkup)
+	t.SendMsgToTgbot(chatId, msg, clientKeyboard)
 }
 
 func (t *Tgbot) adminToolsKeyboard() *telego.InlineKeyboardMarkup {
