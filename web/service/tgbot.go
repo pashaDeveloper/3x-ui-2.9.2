@@ -303,12 +303,15 @@ type panelMenuCommand struct {
 }
 
 var panelMenuCommands = []panelMenuCommand{
-	{telego.BotCommand{Command: "add_client", Description: "ساخت کاربر"}, "add_client"},
-	{telego.BotCommand{Command: "users", Description: "مدیریت کاربران"}, "panel_users"},
-	{telego.BotCommand{Command: "search", Description: "جستجو"}, "panel_search"},
-	{telego.BotCommand{Command: "stats", Description: "آمار"}, "panel_stats"},
-	{telego.BotCommand{Command: "admins", Description: "مدیران پنل"}, "panel_members"},
-	{telego.BotCommand{Command: "backup", Description: "پشتیبان‌گیری"}, "panel_backup"},
+	{telego.BotCommand{Command: "menu", Description: botMainMenuLabel}, "panel_home"},
+	{telego.BotCommand{Command: "add_client", Description: "➕ ساخت حساب"}, "add_client"},
+	{telego.BotCommand{Command: "users", Description: "👤 مدیریت کاربران"}, "panel_users"},
+	{telego.BotCommand{Command: "search", Description: "🔍 جستجو"}, "panel_search"},
+	{telego.BotCommand{Command: "stats", Description: "📊 آمار"}, "panel_stats"},
+	{telego.BotCommand{Command: "inbounds", Description: "🔌 اینباندها"}, "inbounds"},
+	{telego.BotCommand{Command: "admins", Description: "👥 آمار مدیران"}, "panel_admin_reports"},
+	{telego.BotCommand{Command: "help", Description: "📖 راهنما"}, "commands"},
+	{telego.BotCommand{Command: "backup", Description: "Backup / Restore"}, "panel_backup"},
 }
 
 // createRobustFastHTTPClient creates a fasthttp.Client with proper connection handling
@@ -670,7 +673,7 @@ func (t *Tgbot) OnReceive() {
 					}
 				} else if query := strings.TrimSpace(message.Text); query != "" && message.From != nil && message.Chat.Type == "private" {
 					if checkAdmin(message.From.ID) {
-						t.searchClient(message.Chat.ID, query)
+						t.searchPanelClients(message.Chat.ID, query)
 					} else {
 						t.getClientUsage(message.Chat.ID, message.From.ID, query)
 					}
@@ -690,8 +693,12 @@ func (t *Tgbot) answerCommand(message *telego.Message, chatId int64, isAdmin boo
 	command, _, commandArgs := tu.ParseCommand(message.Text)
 	if isAdmin && message.Chat.Type == "private" && chatId == message.From.ID {
 		t.panelCreates.Delete(chatId)
-		if command == "cancel" {
+		switch command {
+		case "cancel":
 			t.SendMsgToTgbot(chatId, "عملیات لغو شد.")
+			return
+		case "start":
+			t.runPanelMenuAction(chatId, "panel_home")
 			return
 		}
 		for _, entry := range panelMenuCommands {
@@ -712,6 +719,8 @@ func (t *Tgbot) answerCommand(message *telego.Message, chatId int64, isAdmin boo
 	case "help":
 		msg += t.I18nBot("tgbot.commands.help")
 		msg += t.I18nBot("tgbot.commands.pleaseChoose")
+	case "menu":
+		msg = t.I18nBot("tgbot.commands.pleaseChoose")
 	case "start":
 		msg += t.I18nBot("tgbot.commands.start", "Firstname=="+html.EscapeString(message.From.FirstName))
 		if isAdmin {
@@ -807,6 +816,13 @@ func (t *Tgbot) answerCallback(callbackQuery *telego.CallbackQuery, isAdmin bool
 	chatId := callbackQuery.Message.GetChat().ID
 
 	action := callbackQuery.Data
+	if action == "client_home" {
+		if !isAdmin && callbackQuery.Message.GetChat().Type == "private" && chatId == callbackQuery.From.ID {
+			t.sendCallbackAnswerTgBot(callbackQuery.ID, "")
+			t.SendAnswer(chatId, t.I18nBot("tgbot.commands.pleaseChoose"), false)
+		}
+		return
+	}
 	if strings.HasPrefix(action, "pc:") {
 		if isAdmin && callbackQuery.Message.GetChat().Type == "private" && chatId == callbackQuery.From.ID {
 			t.sendCallbackAnswerTgBot(callbackQuery.ID, "")
@@ -815,7 +831,7 @@ func (t *Tgbot) answerCallback(callbackQuery *telego.CallbackQuery, isAdmin bool
 		return
 	}
 	if slices.ContainsFunc(panelMenuCommands, func(entry panelMenuCommand) bool { return entry.action == action }) ||
-		slices.Contains([]string{"panel_restore", "panel_admin_list", "panel_client_stats", "panel_admin_reports", "inbounds", "commands"}, action) {
+		slices.Contains([]string{"panel_restore", "panel_members", "panel_admin_list", "panel_client_stats"}, action) {
 		if isAdmin && callbackQuery.Message.GetChat().Type == "private" && chatId == callbackQuery.From.ID {
 			t.sendCallbackAnswerTgBot(callbackQuery.ID, "")
 			t.runPanelMenuAction(chatId, action)
@@ -2262,6 +2278,9 @@ func checkAdmin(tgId int64) bool {
 
 func (t *Tgbot) runPanelMenuAction(chatId int64, action string) {
 	switch action {
+	case "panel_home":
+		t.panelCreates.Delete(chatId)
+		t.SendAnswer(chatId, "مدیریت اکانت‌های WireGuard\nیکی از گزینه‌ها را انتخاب کنید:", true)
 	case "panel_users":
 		t.SendMsgToTgbot(chatId, "مدیریت کاربران", tu.InlineKeyboard(
 			tu.InlineKeyboardRow(
@@ -2294,7 +2313,8 @@ func (t *Tgbot) runPanelMenuAction(chatId int64, action string) {
 			),
 		))
 	case "panel_search":
-		t.SendMsgToTgbot(chatId, "نام کاربر را برای جستجو بفرستید.")
+		t.panelCreates.Delete(chatId)
+		t.SendMsgToTgbot(chatId, "برای جست‌وجو، نام یا ایمیل کاربر را در همین چت بفرستید. بخشی از نام یا ایمیل هم کافی است.")
 	case "panel_backup":
 		t.SendMsgToTgbot(chatId, "پشتیبان‌گیری", tu.InlineKeyboard(
 			tu.InlineKeyboardRow(
@@ -2318,11 +2338,7 @@ func (t *Tgbot) runPanelMenuAction(chatId int64, action string) {
 // SendAnswer sends a response message with an inline keyboard to the specified chat.
 func (t *Tgbot) SendAnswer(chatId int64, msg string, isAdmin bool) {
 	if isAdmin {
-		buttons := make([]telego.InlineKeyboardButton, 0, len(panelMenuCommands))
-		for _, entry := range panelMenuCommands {
-			buttons = append(buttons, tu.InlineKeyboardButton(entry.command.Description).WithCallbackData(entry.action))
-		}
-		t.SendMsgToTgbot(chatId, msg, tu.InlineKeyboardGrid(tu.InlineKeyboardCols(2, buttons...)))
+		t.sendMsgToTgbot(chatId, msg, panelHomeKeyboard(), false)
 		return
 	}
 	clientKeyboard := tu.InlineKeyboard(
@@ -2339,7 +2355,44 @@ func (t *Tgbot) SendAnswer(chatId int64, msg string, isAdmin bool) {
 		),
 	)
 
-	t.SendMsgToTgbot(chatId, msg, clientKeyboard)
+	t.sendMsgToTgbot(chatId, msg, clientKeyboard, false)
+}
+
+const botMainMenuLabel = "منوی اصلی"
+
+func keyboardWithMainMenu(chatID int64, keyboard *telego.InlineKeyboardMarkup) *telego.InlineKeyboardMarkup {
+	if chatID <= 0 {
+		return keyboard
+	}
+	action := "client_home"
+	if checkAdmin(chatID) {
+		action = "panel_home"
+	}
+	var rows [][]telego.InlineKeyboardButton
+	if keyboard != nil {
+		rows = slices.Clone(keyboard.InlineKeyboard)
+	}
+	return tu.InlineKeyboard(append(rows, tu.InlineKeyboardRow(
+		tu.InlineKeyboardButton(botMainMenuLabel).WithCallbackData(action),
+	))...)
+}
+
+func panelHomeKeyboard() *telego.InlineKeyboardMarkup {
+	button := func(command string) telego.InlineKeyboardButton {
+		for _, entry := range panelMenuCommands {
+			if entry.command.Command == command {
+				return tu.InlineKeyboardButton(entry.command.Description).WithCallbackData(entry.action)
+			}
+		}
+		panic("unknown panel menu command: " + command)
+	}
+	return tu.InlineKeyboard(
+		tu.InlineKeyboardRow(button("add_client")),
+		tu.InlineKeyboardRow(button("users"), button("search")),
+		tu.InlineKeyboardRow(button("stats"), button("inbounds")),
+		tu.InlineKeyboardRow(button("admins"), button("help")),
+		tu.InlineKeyboardRow(button("backup")),
+	)
 }
 
 func (t *Tgbot) adminToolsKeyboard() *telego.InlineKeyboardMarkup {
@@ -2367,6 +2420,14 @@ func (t *Tgbot) adminToolsKeyboard() *telego.InlineKeyboardMarkup {
 
 // SendMsgToTgbot sends a message to the Telegram bot with optional reply markup.
 func (t *Tgbot) SendMsgToTgbot(chatId int64, msg string, replyMarkup ...telego.ReplyMarkup) {
+	var markup telego.ReplyMarkup
+	if len(replyMarkup) > 0 {
+		markup = replyMarkup[0]
+	}
+	t.sendMsgToTgbot(chatId, msg, markup, true)
+}
+
+func (t *Tgbot) sendMsgToTgbot(chatId int64, msg string, markup telego.ReplyMarkup, addMainMenu bool) {
 	if !isRunning {
 		return
 	}
@@ -2398,6 +2459,14 @@ func (t *Tgbot) SendMsgToTgbot(chatId int64, msg string, replyMarkup ...telego.R
 	} else {
 		allMessages = append(allMessages, msg)
 	}
+	if addMainMenu && chatId > 0 {
+		switch keyboard := markup.(type) {
+		case nil:
+			markup = keyboardWithMainMenu(chatId, nil)
+		case *telego.InlineKeyboardMarkup:
+			markup = keyboardWithMainMenu(chatId, keyboard)
+		}
+	}
 	for n, message := range allMessages {
 		params := telego.SendMessageParams{
 			ChatID:    tu.ID(chatId),
@@ -2405,8 +2474,8 @@ func (t *Tgbot) SendMsgToTgbot(chatId int64, msg string, replyMarkup ...telego.R
 			ParseMode: "HTML",
 		}
 		// only add replyMarkup to last message
-		if len(replyMarkup) > 0 && n == (len(allMessages)-1) {
-			params.ReplyMarkup = replyMarkup[0]
+		if n == len(allMessages)-1 {
+			params.ReplyMarkup = markup
 		}
 
 		// Retry logic with exponential backoff for connection errors
@@ -2448,13 +2517,15 @@ func (t *Tgbot) SendMsgToTgbot(chatId int64, msg string, replyMarkup ...telego.R
 // buildSubscriptionURLs builds the HTML sub page URL and JSON subscription URL for a client email
 func (t *Tgbot) buildSubscriptionURLs(email string) (string, string, error) {
 	// Resolve subId from client email
-	traffic, client, err := t.inboundService.GetClientByEmail(email)
-	_ = traffic
+	_, client, err := t.inboundService.GetClientByEmail(email)
 	if err != nil || client == nil {
 		return "", "", errors.New("client not found")
 	}
+	subURL, subJsonURL := t.buildSubscriptionURLsForID(client.SubID)
+	return subURL, subJsonURL, nil
+}
 
-	// Gather settings to construct absolute URLs
+func (t *Tgbot) buildSubscriptionURLsForID(subID string) (string, string) {
 	subURI, _ := t.settingService.GetSubURI()
 	subJsonURI, _ := t.settingService.GetSubJsonURI()
 	subDomain, _ := t.settingService.GetSubDomain()
@@ -2484,10 +2555,10 @@ func (t *Tgbot) buildSubscriptionURLs(email string) (string, string, error) {
 	}
 
 	host := subDomain
-	if (subPort == 443 && tls) || (subPort == 80 && !tls) {
-		// standard ports: no port in host
-	} else {
-		host = fmt.Sprintf("%s:%d", subDomain, subPort)
+	if (subPort != 443 || !tls) && (subPort != 80 || tls) {
+		host = net.JoinHostPort(strings.Trim(subDomain, "[]"), strconv.Itoa(subPort))
+	} else if strings.Contains(subDomain, ":") && !strings.HasPrefix(subDomain, "[") {
+		host = "[" + subDomain + "]"
 	}
 
 	// Ensure paths
@@ -2512,25 +2583,25 @@ func (t *Tgbot) buildSubscriptionURLs(email string) (string, string, error) {
 		if !strings.HasSuffix(subURI, "/") {
 			subURI = subURI + "/"
 		}
-		subURL = fmt.Sprintf("%s%s", subURI, client.SubID)
+		subURL = fmt.Sprintf("%s%s", subURI, subID)
 	} else {
-		subURL = fmt.Sprintf("%s://%s%s%s", scheme, host, subPath, client.SubID)
+		subURL = fmt.Sprintf("%s://%s%s%s", scheme, host, subPath, subID)
 	}
 
 	if subJsonURI != "" {
 		if !strings.HasSuffix(subJsonURI, "/") {
 			subJsonURI = subJsonURI + "/"
 		}
-		subJsonURL = fmt.Sprintf("%s%s", subJsonURI, client.SubID)
+		subJsonURL = fmt.Sprintf("%s%s", subJsonURI, subID)
 	} else {
 
-		subJsonURL = fmt.Sprintf("%s://%s%s%s", scheme, host, subJsonPath, client.SubID)
+		subJsonURL = fmt.Sprintf("%s://%s%s%s", scheme, host, subJsonPath, subID)
 	}
 
 	if !subJsonEnable {
 		subJsonURL = ""
 	}
-	return subURL, subJsonURL, nil
+	return subURL, subJsonURL
 }
 
 // sendClientSubLinks sends the subscription links for the client to the chat.
@@ -3372,6 +3443,54 @@ func (t *Tgbot) clientTelegramUserInfo(chatId int64, email string, messageID ...
 	}
 }
 
+func (t *Tgbot) searchPanelClients(chatID int64, query string) {
+	const maxResults = 10
+	var matches []struct {
+		ID       int
+		Email    string
+		Name     string
+		IsShared bool
+	}
+	err := database.GetDB().Model(&xray.ClientTraffic{}).
+		Select("MIN(client_traffics.id) AS id, MIN(client_traffics.email) AS email, COALESCE(shared_clients.name, '') AS name, shared_clients.id IS NOT NULL AS is_shared").
+		Joins("LEFT JOIN shared_clients ON shared_clients.id = client_traffics.shared_client_id").
+		Where("INSTR(LOWER(client_traffics.email), LOWER(?)) > 0 OR INSTR(LOWER(shared_clients.name), LOWER(?)) > 0", query, query).
+		Group("shared_clients.id, CASE WHEN shared_clients.id IS NULL THEN client_traffics.id END").
+		Order("LOWER(COALESCE(shared_clients.name, MIN(client_traffics.email))), MIN(client_traffics.id)").
+		Limit(maxResults + 1).Scan(&matches).Error
+	if err != nil {
+		logger.Warning(err)
+		t.SendMsgToTgbot(chatID, t.I18nBot("tgbot.wentWrong"))
+		return
+	}
+	switch len(matches) {
+	case 0:
+		t.SendMsgToTgbot(chatID, t.I18nBot("tgbot.noResult"))
+		return
+	case 1:
+		match := matches[0]
+		if match.IsShared {
+			t.sendPanelClientReceipt(chatID, match.ID, false)
+		} else {
+			t.searchClient(chatID, match.Email)
+		}
+		return
+	}
+	msg := "کاربر موردنظر را انتخاب کنید."
+	if len(matches) > maxResults {
+		msg = "۱۰ نتیجهٔ اول نمایش داده شده‌اند. برای محدود کردن نتایج، نام کامل‌تری بفرستید."
+	}
+	rows := make([][]telego.InlineKeyboardButton, 0, min(len(matches), maxResults))
+	for _, match := range matches[:min(len(matches), maxResults)] {
+		label, action := match.Name, fmt.Sprintf("pc:r:%d", match.ID)
+		if !match.IsShared {
+			label, action = match.Email, t.encodeQuery("client_get_usage "+match.Email)
+		}
+		rows = append(rows, tu.InlineKeyboardRow(tu.InlineKeyboardButton(label).WithCallbackData(action)))
+	}
+	t.SendMsgToTgbot(chatID, msg, tu.InlineKeyboard(rows...))
+}
+
 // searchClient searches for a client by email and sends the information.
 func (t *Tgbot) searchClient(chatId int64, email string, messageID ...int) {
 	traffic, err := t.inboundService.GetClientTrafficByEmail(email)
@@ -3866,7 +3985,7 @@ func (t *Tgbot) editMessageCallbackTgBot(chatId int64, messageID int, inlineKeyb
 	params := telego.EditMessageReplyMarkupParams{
 		ChatID:      tu.ID(chatId),
 		MessageID:   messageID,
-		ReplyMarkup: inlineKeyboard,
+		ReplyMarkup: keyboardWithMainMenu(chatId, inlineKeyboard),
 	}
 	if _, err := bot.EditMessageReplyMarkup(context.Background(), &params); err != nil {
 		logger.Warning(err)
@@ -3882,7 +4001,9 @@ func (t *Tgbot) editMessageTgBot(chatId int64, messageID int, text string, inlin
 		ParseMode: "HTML",
 	}
 	if len(inlineKeyboard) > 0 {
-		params.ReplyMarkup = inlineKeyboard[0]
+		params.ReplyMarkup = keyboardWithMainMenu(chatId, inlineKeyboard[0])
+	} else {
+		params.ReplyMarkup = keyboardWithMainMenu(chatId, nil)
 	}
 	if _, err := bot.EditMessageText(context.Background(), &params); err != nil {
 		logger.Warning(err)

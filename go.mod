@@ -3,10 +3,12 @@ module github.com/mhsanaei/3x-ui/v2
 go 1.26.2
 
 require (
+	github.com/benoitkugler/textprocessing v0.0.6
 	github.com/gin-contrib/gzip v1.2.6
 	github.com/gin-contrib/sessions v1.1.0
 	github.com/gin-gonic/gin v1.12.0
 	github.com/go-ldap/ldap/v3 v3.4.13
+	github.com/go-fonts/dejavu v0.3.4
 	github.com/goccy/go-json v0.10.6
 	github.com/goccy/go-yaml v1.19.2
 	github.com/google/uuid v1.6.0
@@ -25,6 +27,7 @@ require (
 	github.com/yaa110/go-persian-calendar v1.3.0
 	go.uber.org/atomic v1.11.0
 	golang.org/x/crypto v0.50.0
+	golang.org/x/image v0.38.0
 	golang.org/x/sys v0.43.0
 	golang.org/x/text v0.36.0
 	google.golang.org/grpc v1.80.0
@@ -36,6 +39,7 @@ require (
 	github.com/Azure/go-ntlmssp v0.1.0 // indirect
 	github.com/andybalholm/brotli v1.2.1 // indirect
 	github.com/apernet/quic-go v0.59.1-0.20260217092621-db4786c77a22 // indirect
+	github.com/benoitkugler/textlayout v0.3.2 // indirect
 	github.com/bytedance/gopkg v0.1.4 // indirect
 	github.com/bytedance/sonic v1.15.0 // indirect
 	github.com/bytedance/sonic/loader v0.5.1 // indirect

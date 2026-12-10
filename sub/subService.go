@@ -226,6 +226,20 @@ func (s *SubService) getLink(inbound *model.Inbound, email string) string {
 	return ""
 }
 
+// ClientConfigLink renders the same individual connection link used by the subscription page.
+func ClientConfigLink(inbound model.Inbound, email, host string) string {
+	settings := service.SettingService{}
+	remark, _ := settings.GetRemarkModel()
+	generator := NewSubService(false, remark)
+	generator.address = host
+	if strings.HasPrefix(inbound.Listen, "@") {
+		if listen, port, stream, err := generator.getFallbackMaster(inbound.Listen, inbound.StreamSettings); err == nil {
+			inbound.Listen, inbound.Port, inbound.StreamSettings = listen, port, stream
+		}
+	}
+	return generator.getLink(&inbound, email)
+}
+
 func (s *SubService) genVmessLink(inbound *model.Inbound, email string) string {
 	if inbound.Protocol != model.VMESS {
 		return ""

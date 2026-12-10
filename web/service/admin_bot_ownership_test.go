@@ -60,3 +60,34 @@ func TestAdminBotAssignedInboundShowsOnlyOwnClients(t *testing.T) {
 		t.Fatal("bot did not reject an unconfigured package")
 	}
 }
+
+func TestAdminReportUsesSharedAccountQuota(t *testing.T) {
+	if err := database.InitDB(filepath.Join(t.TempDir(), "panel.db")); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = database.CloseDB() })
+	db := database.GetDB()
+	var owner model.User
+	if err := db.First(&owner).Error; err != nil {
+		t.Fatal(err)
+	}
+	account := model.SharedClient{ID: "report-account", OwnerID: owner.Id, Total: 10 << 30}
+	if err := db.Create(&account).Error; err != nil {
+		t.Fatal(err)
+	}
+	inbound := &model.Inbound{UserId: owner.Id}
+	inbound.ClientStats = []xray.ClientTraffic{
+		{Email: "shared@example", Enable: true, SharedClientID: account.ID},
+		{Email: "standard@example", Enable: true, Total: 10 << 30},
+		{Email: "unlimited@example", Enable: true, CreatorAdminID: owner.Id + 1},
+	}
+	inbounds := []*model.Inbound{inbound}
+	if err := applySharedClientUsage(db, inbounds); err != nil {
+		t.Fatal(err)
+	}
+	stats, quotas := groupAdminClientStats(inbounds, nil, 1)
+	report := formatAdminClientReport(owner, stats[owner.Id], quotas[owner.Id])
+	if !strings.Contains(report, "10.00GB | 2 | 2 | 0") || strings.Contains(report, "نامحدود") {
+		t.Fatalf("unexpected owner report: %q", report)
+	}
+}

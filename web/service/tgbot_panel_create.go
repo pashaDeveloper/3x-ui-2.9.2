@@ -1,11 +1,9 @@
 package service
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"html"
-	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -20,7 +18,6 @@ import (
 	"github.com/mhsanaei/3x-ui/v2/xray"
 	"github.com/mymmrac/telego"
 	tu "github.com/mymmrac/telego/telegoutil"
-	"github.com/skip2/go-qrcode"
 	ptime "github.com/yaa110/go-persian-calendar"
 )
 
@@ -69,16 +66,19 @@ func (t *Tgbot) handlePanelClientName(chatID int64, text string) bool {
 	if !t.panelCreates.CompareAndSwap(chatID, draft, &next) {
 		return true
 	}
-	buttons := make([]telego.InlineKeyboardButton, 0, len(presets))
+	rows := make([][]telego.InlineKeyboardButton, 0, len(presets))
 	for _, preset := range presets {
-		label := fmt.Sprintf("%d GB · %d روز", preset.VolumeGB, preset.Days)
+		volume := fmt.Sprintf("%d GB", preset.VolumeGB)
 		if preset.Default {
-			label += " ⭐"
+			volume += " ⭐"
 		}
 		action := fmt.Sprintf("pc:p:%s:%d:%d", draft.token, preset.VolumeGB, preset.Days)
-		buttons = append(buttons, tu.InlineKeyboardButton(label).WithCallbackData(action))
+		rows = append(rows, tu.InlineKeyboardRow(
+			tu.InlineKeyboardButton(volume).WithCallbackData(action),
+			tu.InlineKeyboardButton(fmt.Sprintf("%d روز", preset.Days)).WithCallbackData(action),
+		))
 	}
-	t.SendMsgToTgbot(chatID, "پلن کاربر را انتخاب کنید.", tu.InlineKeyboardGrid(tu.InlineKeyboardCols(2, buttons...)))
+	t.SendMsgToTgbot(chatID, "پلن کاربر را انتخاب کنید.", tu.InlineKeyboard(rows...))
 	return true
 }
 
@@ -254,48 +254,12 @@ func (t *Tgbot) sendPanelClientReceipt(chatID int64, id int, sendQR bool) {
 	}
 	keyboard := tu.InlineKeyboard(tu.InlineKeyboardRow(
 		tu.InlineKeyboardButton("به‌روزرسانی اطلاعات").WithCallbackData(fmt.Sprintf("pc:r:%d", id)),
-		tu.InlineKeyboardButton("دریافت QR").WithCallbackData(fmt.Sprintf("pc:q:%d", id)),
+		tu.InlineKeyboardButton("دریافت کانفیگ و QR").WithCallbackData(fmt.Sprintf("pc:q:%d", id)),
 	))
 	t.SendMsgToTgbot(chatID, panelClientReceipt(name, inbound, traffic, created, renewed, time.Now()), keyboard)
 	if sendQR {
-		t.sendPanelClientQR(chatID, inbound, traffic)
+		t.sendPanelClientConfigs(chatID, name, inbound, traffic)
 	}
-}
-
-func (t *Tgbot) sendPanelClientQR(chatID int64, inbound *model.Inbound, traffic xray.ClientTraffic) {
-	var content string
-	if inbound.Protocol == model.WireGuard {
-		host, _ := t.settingService.GetSubDomain()
-		if host == "" {
-			rawURI, _ := t.settingService.GetSubURI()
-			if uri, err := url.Parse(rawURI); err == nil {
-				host = uri.Hostname()
-			}
-		}
-		if host == "" {
-			host, _ = t.settingService.GetWebDomain()
-		}
-		if host == "" {
-			host = hostname
-		}
-		if host != "" {
-			if configs, err := SharedWireGuardSubscriptions(traffic.SharedClientID, host); err == nil && len(configs) == 1 {
-				content = configs[0].Config
-			}
-		}
-	} else if enabled, _ := t.settingService.GetSubEnable(); enabled {
-		content, _, _ = t.buildSubscriptionURLs(traffic.Email)
-	}
-	if content != "" {
-		if png, err := qrcode.Encode(content, qrcode.Medium, 512); err == nil {
-			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-			defer cancel()
-			if _, err := bot.SendDocument(ctx, tu.Document(tu.ID(chatID), tu.FileFromBytes(png, "config-qr.png"))); err == nil {
-				return
-			}
-		}
-	}
-	t.SendMsgToTgbot(chatID, "ارسال QR ممکن نشد. تنظیمات آدرس سرور و سابسکریپشن پنل را بررسی کنید.")
 }
 
 func panelClientReceipt(name string, inbound *model.Inbound, traffic xray.ClientTraffic, created, renewedAt int64, now time.Time) string {

@@ -101,6 +101,7 @@ func receiveAdminBot(ctx context.Context, adminID int, token string) {
 			{{Text: adminBotSupportLabel}},
 			{{Text: adminBotOnlineLabel}, {Text: adminBotSystemLabel}},
 			{{Text: adminBotStatsLabel}},
+			{{Text: botMainMenuLabel}},
 		},
 		ResizeKeyboard: true,
 		IsPersistent:   true,
@@ -121,7 +122,7 @@ func receiveAdminBot(ctx context.Context, adminID int, token string) {
 		switch input {
 		case adminBotAddLabel:
 			addingClient = true
-		case adminBotSupportLabel, adminBotOnlineLabel, adminBotSystemLabel, adminBotStatsLabel, adminBotManageLabel, adminBotDebtLabel:
+		case botMainMenuLabel, adminBotSupportLabel, adminBotOnlineLabel, adminBotSystemLabel, adminBotStatsLabel, adminBotManageLabel, adminBotDebtLabel:
 			addingClient = false
 		default:
 			if strings.HasPrefix(input, "/") {
@@ -143,8 +144,10 @@ func receiveAdminBot(ctx context.Context, adminID int, token string) {
 func adminBotCommand(admin model.User, text string) string {
 	inbounds := InboundService{}
 	switch text {
+	case botMainMenuLabel:
+		return adminBotCommand(admin, "/menu")
 	case adminBotManageLabel:
-		return "برای جستجو نام کاربر را بفرستید.\n/clients <inbound_id> [page]\n/status <email>\n/enable <email>\n/disable <email>\n\n" + adminBotCommand(admin, "/inbounds")
+		return "برای جست‌وجو، نام یا ایمیل کاربر را در همین چت بفرستید. بخشی از نام یا ایمیل هم کافی است.\n/clients <inbound_id> [page]\n/status <email>\n/enable <email>\n/disable <email>\n\n" + adminBotCommand(admin, "/inbounds")
 	case adminBotDebtLabel:
 		return adminBotCommand(admin, "/debtors")
 	case adminBotAddLabel:
@@ -175,7 +178,7 @@ func adminBotCommand(admin model.User, text string) string {
 		return ""
 	}
 	switch args[0] {
-	case "/start", "/help":
+	case "/menu", "/start", "/help":
 		return "یک گزینه از منو انتخاب کنید.\n\n/inbounds — list assigned inbounds\n/clients <inbound_id> [page]\n/status <email>\n/enable <email>\n/disable <email>"
 	case "/cancel":
 		return "عملیات لغو شد."
@@ -373,6 +376,38 @@ func (s botClientStats) format(title string) string {
 		title, s.total, s.active, s.online, s.expired, common.FormatTraffic(s.used))
 }
 
+type adminQuotaStats struct {
+	current int
+	active  int
+}
+
+func formatAdminClientReport(admin model.User, clients botClientStats, quotas map[int64]adminQuotaStats) string {
+	var report strings.Builder
+	name := []rune(admin.Username)
+	fmt.Fprintf(&report, "%s\nکاربران آنلاین: %d | فعال: %d | غیرفعال: %d\nساخته‌شده در دوره: %d\nمصرف دوره: %s\nمصرف دورهٔ کاربران حذف‌شده: %s",
+		html.EscapeString(string(name[:min(150, len(name))])), clients.online, clients.active,
+		clients.total-clients.active, admin.PeriodClients, common.FormatTraffic(admin.PeriodBytes),
+		common.FormatTraffic(admin.PeriodDeletedBytes))
+	if len(quotas) == 0 {
+		return report.String()
+	}
+	limits := make([]int64, 0, len(quotas))
+	for limit := range quotas {
+		limits = append(limits, limit)
+	}
+	slices.Sort(limits)
+	report.WriteString("\n\nسهمیه | تعداد | فعال | غیرفعال")
+	for _, limit := range limits {
+		label := "نامحدود"
+		if limit > 0 {
+			label = common.FormatTraffic(limit)
+		}
+		count := quotas[limit]
+		fmt.Fprintf(&report, "\n%s | %d | %d | %d", label, count.current, count.active, count.current-count.active)
+	}
+	return report.String()
+}
+
 type botStats struct {
 	total   botClientStats
 	byOwner map[int]botClientStats
@@ -430,17 +465,22 @@ func (t *Tgbot) sendPanelAdminList(chatID int64) {
 }
 
 func (t *Tgbot) sendClientStats(chatID int64, byAdmin bool) {
+	if byAdmin {
+		t.sendAdminClientReports(chatID)
+		return
+	}
 	stats, err := collectBotStats()
 	if err != nil {
 		t.SendMsgToTgbot(chatID, "دریافت آمار ممکن نشد.")
 		return
 	}
-	if !byAdmin {
-		t.SendMsgToTgbot(chatID, stats.total.format("آمار کل مشتریان"))
-		return
-	}
+	t.SendMsgToTgbot(chatID, stats.total.format("آمار کل مشتریان"))
+}
+
+func (t *Tgbot) sendAdminClientReports(chatID int64) {
 	var admins []model.User
-	if err := database.GetDB().Select("id", "username").Where("is_superuser = ?", false).Order("username").Find(&admins).Error; err != nil {
+	if err := database.GetDB().Select("id", "username", "period_clients", "period_bytes", "period_deleted_bytes").
+		Where("is_superuser = ?", false).Order("username").Find(&admins).Error; err != nil {
 		t.SendMsgToTgbot(chatID, "دریافت گزارش مدیران ممکن نشد.")
 		return
 	}
@@ -448,14 +488,52 @@ func (t *Tgbot) sendClientStats(chatID int64, byAdmin bool) {
 		t.SendMsgToTgbot(chatID, "مدیر دیگری ثبت نشده است.")
 		return
 	}
+	service := InboundService{}
+	inbounds, err := service.GetAllInboundsWithSharedUsage()
+	if err != nil {
+		t.SendMsgToTgbot(chatID, "دریافت آمار ممکن نشد.")
+		return
+	}
+	online := make(map[string]bool)
+	for _, email := range service.GetOnlineClients() {
+		online[email] = true
+	}
+	byOwner, quotasByOwner := groupAdminClientStats(inbounds, online, time.Now().UnixMilli())
 	var report strings.Builder
 	fmt.Fprintf(&report, "گزارش مدیران (%d)", len(admins))
 	for _, admin := range admins {
-		name := []rune(admin.Username)
 		report.WriteString("\r\n\r\n")
-		report.WriteString(stats.byOwner[admin.Id].format(html.EscapeString(string(name[:min(150, len(name))]))))
+		report.WriteString(formatAdminClientReport(admin, byOwner[admin.Id], quotasByOwner[admin.Id]))
 	}
 	t.SendMsgToTgbot(chatID, report.String())
+}
+
+func groupAdminClientStats(inbounds []*model.Inbound, online map[string]bool, now int64) (map[int]botClientStats, map[int]map[int64]adminQuotaStats) {
+	byOwner := make(map[int]botClientStats)
+	quotasByOwner := make(map[int]map[int64]adminQuotaStats)
+	for _, inbound := range inbounds {
+		for _, client := range inbound.ClientStats {
+			owner := inbound.ClientOwnerID(client)
+			expired := client.ExpiryTime > 0 && client.ExpiryTime <= now
+			depleted := client.Total > 0 && client.Up+client.Down >= client.Total
+			stats := byOwner[owner]
+			stats.add(client, expired || depleted, online[client.Email])
+			byOwner[owner] = stats
+			quotas := quotasByOwner[owner]
+			if quotas == nil {
+				quotas = make(map[int64]adminQuotaStats)
+				quotasByOwner[owner] = quotas
+			}
+			limit := max(int64(0), client.Total)
+			count := quotas[limit]
+			count.current++
+			if client.Enable && !expired && !depleted {
+				count.active++
+			}
+			quotas[limit] = count
+		}
+	}
+	return byOwner, quotasByOwner
 }
 
 func (t *Tgbot) sendOwnerExpiryReports() {
