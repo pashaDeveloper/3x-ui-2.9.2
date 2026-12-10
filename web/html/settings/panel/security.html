@@ -110,29 +110,37 @@
                             {{ i18n "admins.periodStart" }} · [[ IntlUtil.formatDate(adminInfo.admin.periodStartedAt) ]]
                         </a-tag>
                     </a-space>
-                    <a-table :data-source="adminInfo.summary" row-key="label" :show-header="false"
-                        :pagination="false" style="margin-bottom:16px">
-                        <a-table-column data-index="label"></a-table-column>
-                        <a-table-column data-index="value">
-                            <template slot-scope="value, metric">
-                                <a-tag v-if="metric.color" :color="metric.color">[[ value ]]</a-tag>
-                                <span v-else>[[ value ]]</span>
-                            </template>
-                        </a-table-column>
-                    </a-table>
-                    <a-table :data-source="adminInfo.volumeGroups" :row-key="group => group.bytes + ':' + group.days" :pagination="false">
-                        <a-table-column key="bytes" data-index="bytes" title='{{ i18n "admins.volume" }}'>
-                            <template slot-scope="bytes, group">
-                                <span v-if="bytes === 0">{{ i18n "admins.unlimited" }}</span>
-                                <span v-else>[[ SizeFormatter.sizeFormat(bytes) ]]</span>
-                                <span v-if="group.days"> · [[ group.days ]] {{ i18n "day" }}</span>
-                            </template>
-                        </a-table-column>
-                        <a-table-column key="count" data-index="count" title='{{ i18n "admins.currentClients" }}'></a-table-column>
-                        <a-table-column key="active" data-index="active" title='{{ i18n "admins.activeClients" }}'></a-table-column>
-                        <a-table-column key="inactive" data-index="inactive" title='{{ i18n "admins.inactiveClients" }}'></a-table-column>
-                        <a-table-column key="debtors" data-index="debtors" title='{{ i18n "clientDebt.debtors" }}'></a-table-column>
-                    </a-table>
+                    <div class="admin-plan-report">
+                        <div class="admin-plan-totals">
+                            <div>{{ i18n "admins.currentClients" }}<strong>[[ adminInfo.current ]]</strong></div>
+                            <div>{{ i18n "admins.reportPeriodTotal" }}<strong>[[ adminInfo.periodTotal ]]</strong></div>
+                        </div>
+                        <article v-for="group in adminInfo.volumeGroups" :key="group.bytes + ':' + group.days" class="admin-plan-card">
+                            <header dir="ltr">
+                                <span>
+                                    <template v-if="group.days">[[ group.days ]] {{ i18n "day" }}</template>
+                                    <template v-else>{{ i18n "admins.unlimited" }}</template>
+                                    <span v-if="group.deleted" class="admin-plan-deleted">{{ i18n "admins.reportDeleted" }}</span>
+                                </span>
+                                <bdi v-if="group.bytes">[[ SizeFormatter.sizeFormat(group.bytes) ]]</bdi>
+                                <span v-else>{{ i18n "admins.unlimited" }}</span>
+                            </header>
+                            <div class="admin-plan-metrics">
+                                <div>{{ i18n "admins.reportNew" }}<strong>[[ group.new ]]</strong></div>
+                                <div>{{ i18n "admins.reportRenewed" }}<strong>[[ group.renewed ]]</strong></div>
+                                <div>{{ i18n "admins.reportPeriodTotal" }}<strong>[[ group.new + group.renewed ]]</strong></div>
+                            </div>
+                            <div v-if="group.deleted" class="admin-plan-usage">
+                                <div>{{ i18n "admins.reportDeletedClients" }} <strong>[[ group.deleted ]]</strong></div>
+                                <div>{{ i18n "admins.reportDeletedUsage" }} <bdi>[[ SizeFormatter.sizeFormat(group.deletedUsage) ]]</bdi></div>
+                            </div>
+                        </article>
+                        <div class="admin-plan-card admin-plan-usage">
+                            <div>{{ i18n "admins.periodBytes" }} <bdi>[[ SizeFormatter.sizeFormat(adminInfo.admin.periodBytes) ]]</bdi></div>
+                            <div>{{ i18n "admins.reportDeletedClients" }} <strong>[[ adminInfo.deleted ]]</strong></div>
+                            <div>{{ i18n "admins.reportDeletedUsage" }} <bdi>[[ SizeFormatter.sizeFormat(adminInfo.deletedUsage) ]]</bdi></div>
+                        </div>
+                    </div>
                 </div>
                 <div v-else-if="adminInfoLoading" style="min-height:80px"></div>
             </a-spin>
@@ -193,4 +201,24 @@
         </a-setting-list-item>
     </a-collapse-panel>
 </a-collapse>
+<style>
+    .admin-plan-report { display: grid; gap: 12px; max-height: 68vh; overflow-y: auto; color: #242424; }
+    .admin-plan-totals, .admin-plan-metrics { display: grid; gap: 8px; }
+    .admin-plan-totals { grid-template-columns: repeat(2, minmax(0, 1fr)); margin-bottom: 4px; }
+    .admin-plan-card, .admin-plan-totals > div { background: #fff; border: 1px solid #d9d9d9; border-radius: 8px; }
+    .admin-plan-card { overflow: hidden; min-height: min-content; }
+    .admin-plan-totals > div, .admin-plan-usage, .admin-plan-card > header { padding: 10px 12px; }
+    .admin-plan-card > header { display: flex; justify-content: space-between; gap: 8px; background: #f5f5f5; font-weight: 600; }
+    .admin-plan-deleted { color: #a61d24; margin-inline-start: 8px; }
+    .admin-plan-metrics { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0; padding: 12px 0; text-align: center; }
+    .admin-plan-metrics > div { padding: 0 4px; }
+    .admin-plan-metrics > div + div { border-inline-start: 1px solid #d9d9d9; }
+    .admin-plan-totals strong, .admin-plan-metrics strong { display: block; margin-top: 4px; }
+    .admin-plan-totals strong { font-size: 22px; }
+    .admin-plan-totals > div:last-child { background: #fff7f7; border-color: #efc3c6; }
+    .admin-plan-totals > div:last-child strong, .admin-plan-metrics > div:last-child strong { color: #a61d24; }
+    .admin-plan-metrics + .admin-plan-usage { border-top: 1px solid #e8e8e8; }
+    .admin-plan-usage > div { display: flex; justify-content: space-between; gap: 8px; }
+    .admin-plan-usage > div + div { margin-top: 6px; }
+</style>
 {{end}}

@@ -19,25 +19,35 @@ func TestPanelNamedQRKeepsCodeAndDrawsLabel(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	code, err := qrcode.New(payload, qrcode.Medium)
+	code, err := qrcode.New(payload, qrcode.Highest)
 	if err != nil {
 		t.Fatal(err)
 	}
-	original := code.Image(512)
-	left := (canvas.Bounds().Dx() - original.Bounds().Dx()) / 2
-	for y := 0; y < original.Bounds().Dy(); y++ {
-		for x := 0; x < original.Bounds().Dx(); x++ {
-			if color.GrayModel.Convert(canvas.At(left+x, y+80)) != color.GrayModel.Convert(original.At(x, y)) {
-				t.Fatalf("QR pixel changed at %d,%d", x, y)
+	modules := code.Bitmap()
+	module := 636 / len(modules)
+	side := len(modules) * module
+	left, top := 42+(660-side)/2, 138+(660-side)/2
+	badgeModules := max(3, (len(modules)-8)/6)
+	badgeStart := (len(modules) - badgeModules) / 2
+	for y, row := range modules {
+		for x, black := range row {
+			if x >= badgeStart && x < badgeStart+badgeModules && y >= badgeStart && y < badgeStart+badgeModules {
+				continue
+			}
+			at := color.GrayModel.Convert(canvas.At(left+x*module+module/2, top+y*module+module/2))
+			if (at == (color.Gray{Y: 0})) != black {
+				t.Fatalf("QR module changed at %d,%d", x, y)
 			}
 		}
 	}
-	for y := 0; y < 42; y++ {
-		for x := 0; x < canvas.Bounds().Dx(); x++ {
-			if color.GrayModel.Convert(canvas.At(x, y)) != (color.Gray{Y: 255}) {
+	left, top = left+badgeStart*module, top+badgeStart*module
+	for y := top; y < top+badgeModules*module; y++ {
+		for x := left; x < left+badgeModules*module; x++ {
+			r, g, b, _ := canvas.At(x, y).RGBA()
+			if r > g && r > b {
 				return
 			}
 		}
 	}
-	t.Fatal("account name was not drawn")
+	t.Fatal("brand was not drawn in the center badge")
 }

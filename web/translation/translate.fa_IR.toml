@@ -877,6 +877,12 @@ days = "مدت اعتبار (روز)"
 add = "افزودن بسته"
 
 [admins]
+reportPeriodTotal = "مجموع دوره"
+reportNew = "جدید"
+reportRenewed = "تمدید"
+reportDeleted = "حذف‌شده"
+reportDeletedClients = "کاربران حذف‌شده"
+reportDeletedUsage = "مصرف تجمعی کاربران حذف‌شده"
 onlineClients = "کاربران آنلاین"
 info = "اطلاعات ادمین"
 activeClients = "کاربران فعال"

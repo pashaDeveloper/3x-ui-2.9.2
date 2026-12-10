@@ -35,7 +35,7 @@ import (
 	"github.com/mymmrac/telego"
 	th "github.com/mymmrac/telego/telegohandler"
 	tu "github.com/mymmrac/telego/telegoutil"
-	"github.com/skip2/go-qrcode"
+
 	"github.com/valyala/fasthttp"
 	"github.com/valyala/fasthttp/fasthttpproxy"
 )
@@ -107,12 +107,13 @@ const (
 // Tgbot provides business logic for Telegram bot integration.
 // It handles bot commands, user interactions, and status reporting via Telegram.
 type Tgbot struct {
-	inboundService InboundService
-	settingService SettingService
-	serverService  ServerService
-	xrayService    XrayService
-	lastStatus     *Status
-	panelCreates   sync.Map
+	inboundService   InboundService
+	settingService   SettingService
+	serverService    ServerService
+	xrayService      XrayService
+	lastStatus       *Status
+	panelCreates     sync.Map
+	panelClientEdits sync.Map
 }
 
 // NewTgbot creates a new Tgbot instance.
@@ -528,7 +529,8 @@ func (t *Tgbot) OnReceive() {
 
 		h.HandleMessage(func(ctx *th.Context, message telego.Message) error {
 			if message.From != nil && message.Chat.Type == "private" && message.Chat.ID == message.From.ID &&
-				checkAdmin(message.From.ID) && t.handlePanelClientName(message.Chat.ID, message.Text) {
+				checkAdmin(message.From.ID) && (t.handlePanelClientEdit(message.Chat.ID, message.Text) ||
+				t.handlePanelClientName(message.Chat.ID, message.Text)) {
 				return nil
 			}
 			if userState, exists := userStates[message.Chat.ID]; exists {
@@ -693,6 +695,7 @@ func (t *Tgbot) answerCommand(message *telego.Message, chatId int64, isAdmin boo
 	command, _, commandArgs := tu.ParseCommand(message.Text)
 	if isAdmin && message.Chat.Type == "private" && chatId == message.From.ID {
 		t.panelCreates.Delete(chatId)
+		t.panelClientEdits.Delete(chatId)
 		switch command {
 		case "cancel":
 			t.SendMsgToTgbot(chatId, "عملیات لغو شد.")
@@ -2291,6 +2294,7 @@ func (t *Tgbot) runPanelMenuAction(chatId int64, action string) {
 	switch action {
 	case "panel_home":
 		t.panelCreates.Delete(chatId)
+		t.panelClientEdits.Delete(chatId)
 		t.SendAnswer(chatId, "مدیریت اکانت‌های WireGuard\nیکی از گزینه‌ها را انتخاب کنید:", true)
 	case "panel_users":
 		t.SendMsgToTgbot(chatId, "مدیریت کاربران", tu.InlineKeyboard(
@@ -2727,39 +2731,9 @@ func (t *Tgbot) sendClientQRLinks(chatId int64, email string) {
 		return
 	}
 
-	// Helper to create QR PNG bytes from content
-	createQR := func(content string, size int) ([]byte, error) {
-		if size <= 0 {
-			size = 256
-		}
-		return qrcode.Encode(content, qrcode.Medium, size)
-	}
-
-	// Inform user
-	t.SendMsgToTgbot(chatId, "QRCode"+":")
-
-	// Send sub URL QR (filename: sub.png)
-	if png, err := createQR(subURL, 320); err == nil {
-		document := tu.Document(
-			tu.ID(chatId),
-			tu.FileFromBytes(png, "sub.png"),
-		)
-		_, _ = bot.SendDocument(context.Background(), document)
-	} else {
-		t.SendMsgToTgbot(chatId, t.I18nBot("tgbot.answers.errorOperation")+"\r\n"+err.Error())
-	}
-
-	// Send JSON URL QR (filename: subjson.png) when available
+	t.sendPanelNamedQR(chatId, "", "Subscription", "subscription", subURL)
 	if subJsonURL != "" {
-		if png, err := createQR(subJsonURL, 320); err == nil {
-			document := tu.Document(
-				tu.ID(chatId),
-				tu.FileFromBytes(png, "subjson.png"),
-			)
-			_, _ = bot.SendDocument(context.Background(), document)
-		} else {
-			t.SendMsgToTgbot(chatId, t.I18nBot("tgbot.answers.errorOperation")+"\r\n"+err.Error())
-		}
+		t.sendPanelNamedQR(chatId, "", "JSON Subscription", "subscription-json", subJsonURL)
 	}
 
 	// Also generate a few individual links' QRs (first up to 5)
@@ -2795,19 +2769,7 @@ func (t *Tgbot) sendClientQRLinks(chatId int64, email string) {
 			if len(cleaned) > 0 {
 				max := min(len(cleaned), 5)
 				for i := range max {
-					if png, err := createQR(cleaned[i], 320); err == nil {
-						// Use the email as filename for individual link QR
-						filename := email + ".png"
-						document := tu.Document(
-							tu.ID(chatId),
-							tu.FileFromBytes(png, filename),
-						)
-						_, _ = bot.SendDocument(context.Background(), document)
-						// Reduced delay for better performance
-						if i < max-1 { // Only delay between documents, not after the last one
-							time.Sleep(50 * time.Millisecond)
-						}
-					}
+					t.sendPanelNamedQR(chatId, email, "Config", fmt.Sprintf("config-%d", i+1), cleaned[i])
 				}
 			}
 		}
@@ -3409,13 +3371,11 @@ func (t *Tgbot) clientTelegramUserInfo(chatId int64, email string, messageID ...
 func (t *Tgbot) searchPanelClients(chatID int64, query string) {
 	const maxResults = 10
 	var matches []struct {
-		ID       int
-		Email    string
-		Name     string
-		IsShared bool
+		ID   int
+		Name string
 	}
 	err := panelBotClients(chatID).
-		Select("MIN(client_traffics.id) AS id, MIN(client_traffics.email) AS email, COALESCE(shared_clients.name, '') AS name, shared_clients.id IS NOT NULL AS is_shared").
+		Select("MIN(client_traffics.id) AS id, COALESCE(shared_clients.name, MIN(client_traffics.email)) AS name").
 		Joins("LEFT JOIN shared_clients ON shared_clients.id = client_traffics.shared_client_id").
 		Where("INSTR(LOWER(client_traffics.email), LOWER(?)) > 0 OR INSTR(LOWER(shared_clients.name), LOWER(?)) > 0", query, query).
 		Group("shared_clients.id, CASE WHEN shared_clients.id IS NULL THEN client_traffics.id END").
@@ -3432,11 +3392,7 @@ func (t *Tgbot) searchPanelClients(chatID int64, query string) {
 		return
 	case 1:
 		match := matches[0]
-		if match.IsShared {
-			t.sendPanelClientReceipt(chatID, match.ID, false)
-		} else {
-			t.searchClient(chatID, match.Email)
-		}
+		t.sendPanelClientReceipt(chatID, match.ID, true)
 		return
 	}
 	msg := "کاربر موردنظر را انتخاب کنید."
@@ -3445,70 +3401,19 @@ func (t *Tgbot) searchPanelClients(chatID int64, query string) {
 	}
 	rows := make([][]telego.InlineKeyboardButton, 0, min(len(matches), maxResults))
 	for _, match := range matches[:min(len(matches), maxResults)] {
-		label, action := match.Name, fmt.Sprintf("pc:r:%d", match.ID)
-		if !match.IsShared {
-			label, action = match.Email, t.encodeQuery("client_get_usage "+match.Email)
-		}
-		rows = append(rows, tu.InlineKeyboardRow(tu.InlineKeyboardButton(label).WithCallbackData(action)))
+		rows = append(rows, tu.InlineKeyboardRow(tu.InlineKeyboardButton(match.Name).WithCallbackData(fmt.Sprintf("pc:r:%d", match.ID))))
 	}
 	t.SendMsgToTgbot(chatID, msg, tu.InlineKeyboard(rows...))
 }
 
 // searchClient searches for a client by email and sends the information.
-func (t *Tgbot) searchClient(chatId int64, email string, messageID ...int) {
-	var matches int64
-	if err := panelBotClients(chatId).Where("client_traffics.email = ?", email).Count(&matches).Error; err != nil || matches == 0 {
-		t.SendMsgToTgbot(chatId, t.I18nBot("tgbot.noResult"))
+func (t *Tgbot) searchClient(chatID int64, email string, _ ...int) {
+	var traffic xray.ClientTraffic
+	if err := panelBotClients(chatID).Where("client_traffics.email = ?", email).First(&traffic).Error; err != nil {
+		t.SendMsgToTgbot(chatID, t.I18nBot("tgbot.noResult"))
 		return
 	}
-	traffic, err := t.inboundService.GetClientTrafficByEmail(email)
-	if err != nil {
-		logger.Warning(err)
-		msg := t.I18nBot("tgbot.wentWrong")
-		t.SendMsgToTgbot(chatId, msg)
-		return
-	}
-	if traffic == nil {
-		msg := t.I18nBot("tgbot.noResult")
-		t.SendMsgToTgbot(chatId, msg)
-		return
-	}
-
-	output := t.clientInfoMsg(traffic, true, true, true, true, true, true)
-	toggleLabel := "فعال کردن"
-	toggleAction := "enable_client "
-	if traffic.Enable {
-		toggleLabel = "غیرفعال کردن"
-		toggleAction = "disable_client "
-	}
-
-	inlineKeyboard := tu.InlineKeyboard(
-		tu.InlineKeyboardRow(
-			tu.InlineKeyboardButton(t.I18nBot("tgbot.buttons.refresh")).WithCallbackData(t.encodeQuery("client_refresh "+email)),
-		),
-		tu.InlineKeyboardRow(
-			tu.InlineKeyboardButton(t.I18nBot("tgbot.buttons.resetTraffic")).WithCallbackData(t.encodeQuery("reset_traffic "+email)),
-			tu.InlineKeyboardButton(t.I18nBot("tgbot.buttons.limitTraffic")).WithCallbackData(t.encodeQuery("limit_traffic "+email)),
-		),
-		tu.InlineKeyboardRow(
-			tu.InlineKeyboardButton(t.I18nBot("tgbot.buttons.resetExpire")).WithCallbackData(t.encodeQuery("reset_exp "+email)),
-		),
-		tu.InlineKeyboardRow(
-			tu.InlineKeyboardButton(t.I18nBot("tgbot.buttons.ipLog")).WithCallbackData(t.encodeQuery("ip_log "+email)),
-			tu.InlineKeyboardButton(t.I18nBot("tgbot.buttons.ipLimit")).WithCallbackData(t.encodeQuery("ip_limit "+email)),
-		),
-		tu.InlineKeyboardRow(
-			tu.InlineKeyboardButton(t.I18nBot("tgbot.buttons.setTGUser")).WithCallbackData(t.encodeQuery("tg_user "+email)),
-		),
-		tu.InlineKeyboardRow(
-			tu.InlineKeyboardButton(toggleLabel).WithCallbackData(t.encodeQuery(toggleAction+email)),
-		),
-	)
-	if len(messageID) > 0 {
-		t.editMessageTgBot(chatId, messageID[0], output, inlineKeyboard)
-	} else {
-		t.SendMsgToTgbot(chatId, output, inlineKeyboard)
-	}
+	t.sendPanelClientReceipt(chatID, traffic.Id, true)
 }
 
 // getCommonClientButtons returns the shared inline keyboard rows for client configuration

@@ -106,10 +106,18 @@ func (t *Tgbot) handlePanelClientName(chatID int64, text string) bool {
 
 func (t *Tgbot) handlePanelClientAction(chatID int64, action string) {
 	parts := strings.Split(action, ":")
-	if len(parts) == 3 && (parts[1] == "r" || parts[1] == "q") {
+	if len(parts) == 4 && parts[1] == "renewok" {
+		id, idErr := strconv.Atoi(parts[2])
+		start, startErr := strconv.ParseInt(parts[3], 10, 64)
+		if idErr == nil && id > 0 && startErr == nil {
+			t.confirmPanelClientRenewal(chatID, id, start)
+		}
+		return
+	}
+	if len(parts) == 3 {
 		id, err := strconv.Atoi(parts[2])
 		if err == nil && id > 0 {
-			t.sendPanelClientReceipt(chatID, id, parts[1] == "q")
+			t.handlePanelClientCardAction(chatID, id, parts[1])
 		}
 		return
 	}
@@ -250,6 +258,7 @@ func (t *Tgbot) sendPanelClientReceipt(chatID int64, id int, sendQR bool) {
 			return
 		}
 		name, created = account.Name, account.CreatedAt
+		renewed = account.ValidityStart
 		traffic.Total, traffic.Up, traffic.Down, traffic.ExpiryTime = account.Total, account.Up, account.Down, account.ExpiryTime
 		if inbound.Protocol == model.WireGuard {
 			var settings struct{ Peers []WireGuardPeer }
@@ -269,14 +278,29 @@ func (t *Tgbot) sendPanelClientReceipt(chatID int64, id int, sendQR bool) {
 	} else if _, client, err := t.inboundService.GetClientByEmail(traffic.Email); err == nil {
 		created, renewed = client.CreatedAt, client.RenewedAt
 	}
-	keyboard := tu.InlineKeyboard(tu.InlineKeyboardRow(
-		tu.InlineKeyboardButton("به‌روزرسانی اطلاعات").WithCallbackData(fmt.Sprintf("pc:r:%d", id)),
-		tu.InlineKeyboardButton("دریافت کانفیگ و QR").WithCallbackData(fmt.Sprintf("pc:q:%d", id)),
-	))
-	t.SendMsgToTgbot(chatID, panelClientReceipt(name, inbound, traffic, created, renewed, time.Now()), keyboard)
-	if sendQR {
-		t.sendPanelClientConfigs(chatID, name, inbound, traffic)
+	caption := panelClientReceipt(name, inbound, traffic, created, renewed, time.Now())
+	if chatID <= 0 {
+		t.sendMsgToTgbot(chatID, caption, nil, false)
+		return
 	}
+	keyboard := panelClientCardKeyboard(id)
+	if sendQR {
+		_, config, _ := t.panelClientConfig(inbound, traffic)
+		if config != "" {
+			if utf8.RuneCountInString(config) <= 256 {
+				keyboard.InlineKeyboard[3][0] = tu.InlineKeyboardButton("📋 کپی کانفیگ").
+					WithCopyText(&telego.CopyTextButton{Text: config})
+			}
+			heading := fmt.Sprintf("%d · %s", traffic.Id, strings.ToUpper(string(inbound.Protocol)))
+			if qr, err := panelNamedQR(config, name, heading); err == nil {
+				if err := sendPanelQRPhoto(chatID, qr, caption, keyboard); err == nil {
+					return
+				}
+			}
+		}
+		t.SendMsgToTgbot(chatID, "پیش‌نمایش QR در دسترس نیست.")
+	}
+	t.sendMsgToTgbot(chatID, caption, keyboard, false)
 }
 
 func panelClientReceipt(name string, inbound *model.Inbound, traffic xray.ClientTraffic, created, renewedAt int64, now time.Time) string {
@@ -293,21 +317,15 @@ func panelClientReceipt(name string, inbound *model.Inbound, traffic xray.Client
 	var message strings.Builder
 	fmt.Fprintf(&message, "نام: %s\nشناسه کانفیگ: %d\nاینباند: %s — پورت %d\nوضعیت: %s\n",
 		html.EscapeString(name), traffic.Id, html.EscapeString(inbound.Remark), inbound.Port, status)
-	fmt.Fprintf(&message, "ساخت: %s\n", panelPersianDate(created))
-	start := max(created, traffic.ValidityStart)
-	renewed := "ثبت نشده"
-	if lastRenewal := max(renewedAt, traffic.ValidityStart); lastRenewal > created {
-		renewed = panelPersianDate(lastRenewal)
-	}
-	fmt.Fprintf(&message, "آخرین تمدید: %s\n", renewed)
+	fmt.Fprintf(&message, "آخرین اتصال: %s\n", panelPersianDate(traffic.LastOnline, true))
+	start := max(created, renewedAt, traffic.ValidityStart)
 	switch {
 	case traffic.ExpiryTime > 0:
 		remaining := max(int64(0), traffic.ExpiryTime-now.UnixMilli())
 		duration := max(int64(0), traffic.ExpiryTime-start)
-		if start > 0 {
-			fmt.Fprintf(&message, "مدت: %d روز\n%s\n", (duration+dayMillis-1)/dayMillis, panelRemainingBar(remaining, duration))
-		}
-		fmt.Fprintf(&message, "روز باقی‌مانده: %d\nانقضا: %s\n", (remaining+dayMillis-1)/dayMillis, panelPersianDate(traffic.ExpiryTime))
+		days := (remaining + dayMillis - 1) / dayMillis
+		fmt.Fprintf(&message, "روز باقی‌مانده: %d\n%s\n%d روز باقی‌مانده\nانقضا: %s\n",
+			days, panelRemainingBar(remaining, duration), days, panelPersianDate(traffic.ExpiryTime, false))
 	case traffic.ExpiryTime < 0:
 		fmt.Fprintf(&message, "مدت: %d روز\nانقضا: پس از شروع اعتبار مشخص می‌شود\n", (-traffic.ExpiryTime+dayMillis-1)/dayMillis)
 	default:
@@ -320,7 +338,6 @@ func panelClientReceipt(name string, inbound *model.Inbound, traffic xray.Client
 	} else {
 		fmt.Fprintf(&message, "حجم کل: نامحدود\nمصرف: %s\n", panelClientTraffic(used))
 	}
-	fmt.Fprintf(&message, "آخرین اتصال: %s", panelPersianDate(traffic.LastOnline))
 	return message.String()
 }
 
@@ -340,13 +357,16 @@ func panelRemainingBar(remaining, total int64) string {
 	return "\u200e" + strings.Repeat("▰", filled) + strings.Repeat("▱", 10-filled) + "\u200e"
 }
 
-func panelPersianDate(timestamp int64) string {
+func panelPersianDate(timestamp int64, withTime bool) string {
 	if timestamp <= 0 {
 		return "ثبت نشده"
 	}
 	local := time.UnixMilli(timestamp).In(ptime.Iran())
 	date := ptime.New(local)
-	formatted := fmt.Sprintf("%d/%d/%d (%d %s) %s", date.Year(), int(date.Month()), date.Day(), date.Day(), date.Month(), local.Format("15:04"))
+	formatted := fmt.Sprintf("%d/%d/%d", date.Year(), int(date.Month()), date.Day())
+	if withTime {
+		formatted += "، " + local.Format("15:04:05")
+	}
 	return strings.Map(func(r rune) rune {
 		if r >= '0' && r <= '9' {
 			return '۰' + r - '0'

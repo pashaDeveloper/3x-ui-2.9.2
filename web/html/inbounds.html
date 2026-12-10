@@ -130,9 +130,15 @@
                             <a-popover title='{{ i18n "online" }}' :trigger="['hover', 'click']"
                               :overlay-class-name="themeSwitcher.currentTheme">
                               <template slot="content">
-                                <div
-                                  v-for="clientEmail in onlineClients"><span>[[
-                                    clientEmail ]]</span></div>
+                                <div v-for="clientEmail in onlineClients" :key="clientEmail">
+                                  <a-space :size="4">
+                                    <bdi>[[ clientEmail ]]</bdi>
+                                    <span>[[ formatOnlineActivity() ]]</span>
+                                    <a-tag v-for="badge in onlineTrafficBadges(clientEmail)" :key="badge.color" :color="badge.color">
+                                      <bdi dir="ltr">[[ badge.text ]]</bdi>
+                                    </a-tag>
+                                  </a-space>
+                                </div>
                               </template>
                               <a-tag color="blue">{{ i18n "online" }} · [[
                                 onlineClients.length ]]</a-tag>
@@ -844,12 +850,14 @@
                               <span class="client-email">[[ peer.name || 'Peer ' + (wireguardPeerIndex(peer) + 1) ]]</span>
                               <span class="client-comment">[[ peer.allowedIPs.join(', ') ]]</span>
                             </a-space>
-                            <div class="client-row-usage">
-                              <div>{{ i18n "lastOnline" }}: [[ formatLastOnline(wireguardSharedStats(record, peer)?.email, wireguardSharedStats(record, peer)?.lastOnline) ]]</div>
-                              <div v-if="wireguardSharedStats(record, peer)">
-                                {{ i18n "pages.inbounds.allTimeTraffic" }}: [[ formatClientLifetime(wireguardSharedStats(record, peer)) ]]
-                              </div>
-                            </div>
+                            <a-space v-if="!peer.disabled && isClientOnline(wireguardSharedStats(record, peer)?.email)"
+                              class="client-row-usage" :size="4">
+                              <span>[[ formatOnlineActivity() ]]</span>
+                              <a-tag v-for="badge in onlineTrafficBadges(wireguardSharedStats(record, peer)?.email)"
+                                :key="badge.color" :color="badge.color">
+                                <bdi dir="ltr">[[ badge.text ]]</bdi>
+                              </a-tag>
+                            </a-space>
                           </div>
                         </template>
                         <template slot="traffic" slot-scope="text, peer">
@@ -1160,6 +1168,8 @@
       debtPayment: null,
       debtSaving: false,
       onlineClients: [],
+      onlineTraffic: { collectedAt: 0, clients: {} },
+      activityNow: Date.now(),
       lastOnlineMap: {},
       isRefreshEnabled: localStorage.getItem("isRefreshEnabled") === "true" ? true : false,
       refreshing: false,
@@ -1443,11 +1453,30 @@
         }, 500);
       },
       async getOnlineUsers() {
-        const msg = await HttpUtil.post('/panel/api/inbounds/onlines');
-        if (!msg.success) {
-          return;
+        const msg = await HttpUtil.post('/panel/api/inbounds/onlines?traffic=1');
+        if (msg.success) this.setOnlineTraffic(msg.obj);
+      },
+      setOnlineTraffic(sample) {
+        if (!sample || sample.collectedAt < this.onlineTraffic.collectedAt) return;
+        const nextOnlineClients = Object.keys(sample.clients || {});
+        const onlineChanged = this.onlineClients.length !== nextOnlineClients.length ||
+          nextOnlineClients.some(email => !this.isClientOnline(email));
+        this.onlineTraffic = sample;
+        this.activityNow = Date.now();
+        if (!onlineChanged) return;
+
+        this.onlineClients = nextOnlineClients;
+        this.dbInbounds.forEach(dbInbound => {
+          const inbound = this.inbounds.find(ib => ib.id === dbInbound.id);
+          if (inbound && this.clientCount[dbInbound.id]) {
+            this.$set(this.clientCount, dbInbound.id, this.getClientCounts(dbInbound, inbound));
+          }
+        });
+        if (this.enableFilter) {
+          this.filterInbounds();
+        } else {
+          this.searchInbounds(this.searchKey);
         }
-        this.onlineClients = msg.obj != null ? msg.obj : [];
       },
       async getLastOnlineMap() {
         const msg = await HttpUtil.post('/panel/api/inbounds/lastOnline');
@@ -2263,15 +2292,16 @@
         if (!timestamp) return '—';
         return IntlUtil.formatDate(timestamp < 10_000_000_000 ? timestamp * 1000 : timestamp);
       },
-      formatClientLifetime(stats) {
-        const up = Math.max(stats.allTimeUp || 0, stats.up || 0);
-        const down = Math.max(stats.allTimeDown || 0, stats.down || 0);
-        const total = Math.max(stats.allTime || 0, up + down);
-        const format = bytes => SizeFormatter.sizeFormat(bytes);
-        const usage = `↑ ${format(up)} · ↓ ${format(down)} · Σ ${format(total)}`;
-        return total > up + down
-          ? usage + ` · {{ i18n "pages.inbounds.trafficWithoutDirection" }} ${format(total - up - down)}`
-          : usage;
+      formatOnlineActivity() {
+        return IntlUtil.formatActivityTime(this.onlineTraffic.collectedAt, this.activityNow);
+      },
+      onlineTrafficBadges(email) {
+        const usage = this.onlineTraffic.clients?.[email];
+        if (!usage) return [];
+        return [
+          { color: 'blue', text: `↑ ${SizeFormatter.sizeFormat(usage.up)}` },
+          { color: 'red', text: `↓ ${SizeFormatter.sizeFormat(usage.down)}` },
+        ];
       },
       isRemovable(dbInboundId) {
         return this.getInboundClients(this.dbInbounds.find(row => row.id === dbInboundId)).length > 1;
@@ -2397,9 +2427,13 @@
     },
     beforeDestroy() {
       clearInterval(this.validityTicker);
+      clearInterval(this.activityTicker);
+      clearInterval(this.onlineTrafficTicker);
     },
     mounted() {
       this.validityTicker = setInterval(() => { this.validityNow = Date.now(); }, 60000);
+      this.activityTicker = setInterval(() => { this.activityNow = Date.now(); }, 1000);
+      this.onlineTrafficTicker = setInterval(() => this.getOnlineUsers(), 10000);
       if (window.location.protocol !== "https:") {
         this.showAlert = true;
       }
@@ -2443,38 +2477,7 @@
           // because clientTraffics contains delta/incremental values, not total accumulated values.
           // Total traffic is updated via the 'inbounds' WebSocket event (or 'invalidate' fallback for large panels).
           
-          // Update online clients list in real-time
-          if (payload && Array.isArray(payload.onlineClients)) {
-            const nextOnlineClients = payload.onlineClients;
-            let onlineChanged = this.onlineClients.length !== nextOnlineClients.length;
-            if (!onlineChanged) {
-              const prevSet = new Set(this.onlineClients);
-              for (const email of nextOnlineClients) {
-                if (!prevSet.has(email)) {
-                  onlineChanged = true;
-                  break;
-                }
-              }
-            }
-            this.onlineClients = nextOnlineClients;
-            if (onlineChanged) {
-              // Recalculate client counts to update online status
-              // Use $set for Vue 2 reactivity — direct array index assignment is not reactive
-              this.dbInbounds.forEach(dbInbound => {
-                const inbound = this.inbounds.find(ib => ib.id === dbInbound.id);
-                if (inbound && this.clientCount[dbInbound.id]) {
-                  this.$set(this.clientCount, dbInbound.id, this.getClientCounts(dbInbound, inbound));
-                }
-              });
-
-              // Always trigger UI refresh — not just when filter is enabled
-              if (this.enableFilter) {
-                this.filterInbounds();
-              } else {
-                this.searchInbounds(this.searchKey);
-              }
-            }
-          }
+          this.setOnlineTraffic(payload?.onlineTraffic);
           
           // Update last online map in real-time
           // Replace entirely (server sends the full map) to avoid unbounded growth from deleted clients

@@ -787,6 +787,9 @@ func (s *InboundService) AddInboundClient(data *model.Inbound, creatorAdminID ..
 	}
 	for _, client := range clients {
 		if len(client.Email) > 0 {
+			if client.CreatedAt == 0 {
+				client.CreatedAt = nowTs
+			}
 			if err = s.AddClientStat(tx, data.Id, &client, creatorAdminID...); err != nil {
 				return false, err
 			}
@@ -1519,6 +1522,9 @@ func (s *InboundService) addClientStat(tx *gorm.DB, inboundId int, client *model
 	clientTraffic.Email = client.Email
 	clientTraffic.Total = client.TotalGB
 	clientTraffic.ExpiryTime = client.ExpiryTime
+	if client.CreatedAt > 0 && client.ExpiryTime > client.CreatedAt {
+		clientTraffic.ValidityStart = client.CreatedAt
+	}
 	clientTraffic.Enable = client.Enable
 	clientTraffic.Up = 0
 	clientTraffic.Down = 0

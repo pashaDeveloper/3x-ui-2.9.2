@@ -49,19 +49,24 @@ func (j *XrayTrafficJob) Run() {
 	}
 	if !j.xrayService.IsXrayRunning() {
 		j.zeroOnline.reset()
+		j.inboundService.RecordOnlineTraffic(nil)
 		return
 	}
 	traffics, clientTraffics, err := j.xrayService.GetXrayTraffic()
 	if err != nil {
 		j.zeroOnline.reset()
+		j.inboundService.RecordOnlineTraffic(nil)
 		return
 	}
 	err, needRestart0 := j.inboundService.AddTraffic(traffics, clientTraffics)
+	var onlineTraffic service.OnlineTrafficSample
 	if err != nil {
 		j.zeroOnline.reset()
+		onlineTraffic = j.inboundService.RecordOnlineTraffic(nil)
 		j.pendingInbounds, j.pendingClients = traffics, clientTraffics
 		logger.Warning("add inbound traffic failed:", err)
 	} else {
+		onlineTraffic = j.inboundService.RecordOnlineTraffic(clientTraffics)
 		j.zeroOnline.check(&j.inboundService)
 	}
 	err, needRestart1 := j.outboundService.AddTraffic(traffics, clientTraffics)
@@ -96,6 +101,7 @@ func (j *XrayTrafficJob) Run() {
 		"traffics":       traffics,
 		"clientTraffics": clientTraffics,
 		"onlineClients":  onlineClients,
+		"onlineTraffic":  onlineTraffic,
 		"lastOnlineMap":  lastOnlineMap,
 	}
 	websocket.BroadcastTraffic(trafficUpdate)

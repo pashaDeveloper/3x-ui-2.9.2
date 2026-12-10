@@ -35,17 +35,8 @@
   <a-switch v-model="client.enable" @change="switchEnableClient(record.id, client, $event)"></a-switch>
 </template>
 <template slot="online" slot-scope="text, client, index">
-  <a-popover :overlay-class-name="themeSwitcher.currentTheme">
-    <template slot="content" >
-      {{ i18n "lastOnline" }}: [[ formatLastOnline(client.email, getClientStats(record, client.email)?.lastOnline) ]]
-    </template>
-    <template v-if="client.enable && isClientOnline(client.email)">
-      <a-tag color="green">{{ i18n "online" }}</a-tag>
-    </template>
-    <template v-else>
-      <a-tag>{{ i18n "offline" }}</a-tag>
-    </template>
-  </a-popover>
+  <a-tag v-if="client.enable && isClientOnline(client.email)" color="green">{{ i18n "online" }}</a-tag>
+  <a-tag v-else>{{ i18n "offline" }}</a-tag>
 </template>
 <template slot="client" slot-scope="text, client">
   <a-space direction="horizontal" :size="2">
@@ -72,12 +63,12 @@
         </a-tooltip>
         {{ end }}
       </a-space>
-      <div class="client-row-usage">
-        <div>{{ i18n "lastOnline" }}: [[ formatLastOnline(client.email, getClientStats(record, client.email)?.lastOnline) ]]</div>
-        <div v-if="getClientStats(record, client.email)">
-          {{ i18n "pages.inbounds.allTimeTraffic" }}: [[ formatClientLifetime(getClientStats(record, client.email)) ]]
-        </div>
-      </div>
+      <a-space v-if="client.enable && isClientOnline(client.email)" class="client-row-usage" :size="4">
+        <span>[[ formatOnlineActivity() ]]</span>
+        <a-tag v-for="badge in onlineTrafficBadges(client.email)" :key="badge.color" :color="badge.color">
+          <bdi dir="ltr">[[ badge.text ]]</bdi>
+        </a-tag>
+      </a-space>
       <template v-if="client.comment && client.comment.trim()">
         <a-tooltip v-if="client.comment.length > 50" :overlay-class-name="themeSwitcher.currentTheme">
           <template slot="title">

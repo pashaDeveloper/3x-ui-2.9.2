@@ -401,6 +401,7 @@ func TestDelegatedAdminsAreIsolated(t *testing.T) {
 	check(db.Create(&sharedConnection).Error)
 	w = request("GET", wizardPath+"/info", "", rootCookie)
 	if !strings.Contains(w.Body.String(), `"bytes":7516192768,"days":14`) ||
+		!strings.Contains(w.Body.String(), `"new":1,"renewed":0,"deleted":0`) ||
 		strings.Contains(w.Body.String(), `"bytes":0`) {
 		t.Fatal("administrator report did not use the shared account plan: ", w.Body.String())
 	}
@@ -413,7 +414,8 @@ func TestDelegatedAdminsAreIsolated(t *testing.T) {
 	check(db.Model(&inactive).Update("all_time", 140).Error)
 	check(db.Delete(&inactive).Error)
 	w = request("GET", wizardPath+"/info", "", rootCookie)
-	if !strings.Contains(w.Body.String(), `"periodDeletedBytes":40`) || !strings.Contains(w.Body.String(), `"periodBytes":40`) {
+	if !strings.Contains(w.Body.String(), `"periodDeletedBytes":40`) || !strings.Contains(w.Body.String(), `"periodBytes":40`) ||
+		!strings.Contains(w.Body.String(), `"deleted":1,"deletedUsage":140`) {
 		t.Fatal("deleted usage includes traffic outside the period or is incorrectly attributed: ", w.Body.String())
 	}
 	w = request("POST", wizardPath+"/reset", "", rootCookie)
@@ -421,7 +423,8 @@ func TestDelegatedAdminsAreIsolated(t *testing.T) {
 		t.Fatal(w.Body.String())
 	}
 	w = request("GET", wizardPath+"/info", "", rootCookie)
-	if !strings.Contains(w.Body.String(), `"periodDeletedBytes":0`) {
+	if !strings.Contains(w.Body.String(), `"periodDeletedBytes":0`) ||
+		strings.Contains(w.Body.String(), `"deleted":1`) {
 		t.Fatal("deleted usage survived period reset: ", w.Body.String())
 	}
 	w = request("GET", wizardPath, "", rootCookie)

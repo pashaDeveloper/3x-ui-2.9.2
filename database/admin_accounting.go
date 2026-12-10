@@ -57,6 +57,6 @@ func initAdminAccounting() error {
 				return err
 			}
 		}
-		return nil
+		return initAdminPlanReport(tx)
 	})
 }

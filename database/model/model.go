@@ -46,14 +46,15 @@ type User struct {
 
 // SharedClient stores one quota and expiry for all connections of an account.
 type SharedClient struct {
-	ID         string `gorm:"primaryKey"`
-	OwnerID    int
-	Name       string
-	Total      int64
-	Up         int64
-	Down       int64
-	CreatedAt  int64 `gorm:"autoCreateTime:milli"`
-	ExpiryTime int64
+	ID            string `gorm:"primaryKey"`
+	OwnerID       int
+	Name          string
+	Total         int64
+	Up            int64
+	Down          int64
+	CreatedAt     int64 `gorm:"autoCreateTime:milli"`
+	ExpiryTime    int64
+	ValidityStart int64 `gorm:"default:0"`
 }
 
 // CanAccessInbound grants client management on owned and explicitly assigned inbounds.

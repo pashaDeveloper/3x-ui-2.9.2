@@ -266,6 +266,10 @@ func WireGuardSubscription(token, host string) (*WireGuardSubscriptionInfo, bool
 		}
 		return nil, false, err
 	}
+	return wireGuardPeerConfig(&inbound, host, token, false)
+}
+
+func wireGuardPeerConfig(inbound *model.Inbound, host, token string, allowDisabled bool) (*WireGuardSubscriptionInfo, bool, error) {
 	var settings struct {
 		wireGuardClientDefaults
 		MTU       int
@@ -284,7 +288,7 @@ func WireGuardSubscription(token, host string) (*WireGuardSubscriptionInfo, bool
 		return nil, true, err
 	}
 	for _, peer := range settings.Peers {
-		if peer.Disabled || peer.SubID != token || !wireGuardKey(peer.PrivateKey) {
+		if (!allowDisabled && peer.Disabled) || peer.SubID != token || !wireGuardKey(peer.PrivateKey) {
 			continue
 		}
 		for _, address := range peer.AllowedIPs {

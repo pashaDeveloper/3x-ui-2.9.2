@@ -23,12 +23,11 @@ func TestPanelClientReceiptShowsDepletedQuotaAndPersianDates(t *testing.T) {
 		"نام: A&amp;B",
 		"شناسه کانفیگ: 133",
 		"وضعیت: غیرفعال",
-		"مدت: 30 روز",
 		"روز باقی‌مانده: 4",
-		"انقضا: ۱۴۰۵/۹/۲۱ (۲۱ آذر) ۱۱:۳۰",
+		"4 روز باقی‌مانده",
+		"انقضا: ۱۴۰۵/۹/۲۱",
 		"حجم باقی‌مانده: 0 GB",
-		"آخرین تمدید: ثبت نشده",
-		"آخرین اتصال: ۱۴۰۵/۹/۱۷",
+		"آخرین اتصال: ۱۴۰۵/۹/۱۷، ۱۱:۳۰:۰۰",
 	} {
 		if !strings.Contains(receipt, line) {
 			t.Errorf("missing %q in receipt:\n%s", line, receipt)

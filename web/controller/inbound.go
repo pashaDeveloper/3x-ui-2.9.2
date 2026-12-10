@@ -587,6 +587,25 @@ func (a *InboundController) delDepletedClients(c *gin.Context) {
 
 // onlines retrieves the list of currently online clients.
 func (a *InboundController) onlines(c *gin.Context) {
+	if c.Query("traffic") == "1" {
+		sample := a.inboundService.GetOnlineTraffic()
+		if !session.GetLoginUser(c).IsSuperuser {
+			allowed, err := ownedEmails(c)
+			if err != nil {
+				jsonObj(c, nil, err)
+				return
+			}
+			filtered := make(map[string]service.OnlineClientTraffic)
+			for email, usage := range sample.Clients {
+				if allowed[email] {
+					filtered[email] = usage
+				}
+			}
+			sample.Clients = filtered
+		}
+		jsonObj(c, sample, nil)
+		return
+	}
 	clients := a.inboundService.GetOnlineClients()
 	if !session.GetLoginUser(c).IsSuperuser {
 		allowed, err := ownedEmails(c)

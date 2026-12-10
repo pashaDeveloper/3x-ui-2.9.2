@@ -83,12 +83,16 @@ func registerAdminRoutes(g *gin.RouterGroup) {
 			return
 		}
 		type volumeGroup struct {
-			Bytes    int64 `json:"bytes"`
-			Days     int64 `json:"days"`
-			Active   int64 `json:"active"`
-			Inactive int64 `json:"inactive"`
-			Count    int64 `json:"count"`
-			Debtors  int64 `json:"debtors"`
+			Bytes        int64 `json:"bytes"`
+			Days         int64 `json:"days"`
+			Active       int64 `json:"active"`
+			Inactive     int64 `json:"inactive"`
+			Count        int64 `json:"count"`
+			Debtors      int64 `json:"debtors"`
+			New          int64 `json:"new"`
+			Renewed      int64 `json:"renewed"`
+			Deleted      int64 `json:"deleted"`
+			DeletedUsage int64 `json:"deletedUsage"`
 		}
 		var admin model.User
 		var online int64
@@ -103,30 +107,26 @@ func registerAdminRoutes(g *gin.RouterGroup) {
 				return err
 			}
 			online = counts[id]
-			return tx.Table("client_traffics c").
-				Joins("JOIN inbounds i ON i.id = c.inbound_id").
-				Joins("LEFT JOIN shared_clients sc ON sc.id = c.shared_client_id").
-				Where(adminClientOwner+" = ?", id).
-				Select(`COALESCE(sc.total, c.total, 0) AS bytes,
-					CASE
-						WHEN sc.created_at > 0 AND sc.expiry_time > sc.created_at
-							THEN (sc.expiry_time - sc.created_at + 86399999) / 86400000
-						WHEN c.validity_start > 0 AND c.expiry_time > c.validity_start
-							THEN (c.expiry_time - c.validity_start + 86399999) / 86400000
-						WHEN c.expiry_time < 0 THEN (-c.expiry_time + 86399999) / 86400000
-						WHEN c.expiry_time > 0 AND json_valid(i.settings) THEN COALESCE((
-							SELECT MAX(1, CAST(ROUND((c.expiry_time - json_extract(peer.value, '$.created_at')) / 86400000.0) AS INTEGER))
-							FROM json_each(i.settings, '$.clients') peer
-							WHERE peer.type = 'object' AND json_extract(peer.value, '$.email') = c.email
-								AND json_extract(peer.value, '$.created_at') BETWEEN 1 AND c.expiry_time - 1
-							LIMIT 1
-						), 0)
-						ELSE 0
-					END AS days, COUNT(*) AS count,
-					SUM(CASE WHEN c.enable THEN 1 ELSE 0 END) AS active,
-					SUM(CASE WHEN c.enable THEN 0 ELSE 1 END) AS inactive,
-					SUM(CASE WHEN c.debt_periods > 0 THEN 1 ELSE 0 END) AS debtors`).
-				Group("bytes, days").Order("bytes, days").Scan(&groups).Error
+			return tx.Raw(`
+				WITH current_plans AS (
+					SELECT p.bytes, p.days, COUNT(*) AS count,
+						SUM(CASE WHEN c.enable THEN 1 ELSE 0 END) AS active,
+						SUM(CASE WHEN c.enable THEN 0 ELSE 1 END) AS inactive,
+						SUM(CASE WHEN c.debt_periods > 0 THEN 1 ELSE 0 END) AS debtors
+					FROM admin_client_plans p JOIN client_traffics c ON c.id = p.id
+					WHERE p.admin_id = ? GROUP BY p.bytes, p.days
+				), period_plans AS (
+					SELECT * FROM admin_plan_report WHERE admin_id = ? AND period_started_at = ?
+				), plans AS (
+					SELECT bytes, days FROM current_plans UNION SELECT bytes, days FROM period_plans
+				)
+				SELECT p.bytes, p.days, COALESCE(c.count, 0) AS count,
+					COALESCE(c.active, 0) AS active, COALESCE(c.inactive, 0) AS inactive, COALESCE(c.debtors, 0) AS debtors,
+					COALESCE(r.new_clients, 0) AS new, COALESCE(r.renewed, 0) AS renewed,
+					COALESCE(r.deleted, 0) AS deleted, COALESCE(r.deleted_usage, 0) AS deleted_usage
+				FROM plans p LEFT JOIN current_plans c USING (bytes, days)
+				LEFT JOIN period_plans r USING (bytes, days)
+				ORDER BY p.days, p.bytes`, id, id, admin.PeriodStartedAt).Scan(&groups).Error
 		})
 		if err != nil {
 			jsonObj(c, nil, err)
@@ -349,7 +349,7 @@ func registerAdminRoutes(g *gin.RouterGroup) {
 		err = database.GetDB().Transaction(func(tx *gorm.DB) error {
 			update := tx.Model(&model.User{}).Where("id = ?", id).Updates(map[string]any{
 				"period_clients": 0, "period_bytes": 0, "period_deleted_bytes": 0,
-				"period_started_at": time.Now().UnixMilli(),
+				"period_started_at": gorm.Expr("MAX(COALESCE(period_started_at, 0) + 1, ?)", time.Now().UnixMilli()),
 			})
 			if update.Error != nil {
 				return update.Error
