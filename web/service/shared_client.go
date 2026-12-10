@@ -79,6 +79,8 @@ func applySharedClientUsage(db *gorm.DB, inbounds []*model.Inbound) error {
 			stat := &inbound.ClientStats[i]
 			if account, ok := byID[stat.SharedClientID]; ok {
 				stat.Up, stat.Down, stat.Total = account.Up, account.Down, account.Total
+				stat.AllTimeUp, stat.AllTimeDown = account.Up, account.Down
+				stat.AllTime = account.Up + account.Down
 				stat.ExpiryTime, stat.ValidityStart = account.ExpiryTime, account.CreatedAt
 			}
 		}

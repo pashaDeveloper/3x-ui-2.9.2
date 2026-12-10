@@ -851,6 +851,16 @@ func (t *Tgbot) answerCallback(callbackQuery *telego.CallbackQuery, isAdmin bool
 		if len(dataArray) >= 2 && len(dataArray[1]) > 0 {
 			email := dataArray[1]
 			switch dataArray[0] {
+			case "client_sub_links", "client_individual_links", "client_qr_links", "client_get_usage",
+				"client_refresh", "client_cancel", "ips_refresh", "ips_cancel", "tgid_refresh", "tgid_cancel",
+				"ip_log", "tg_user", "enable_client", "disable_client":
+				var matches int64
+				if err := panelBotClients(chatId).Where("client_traffics.email = ?", email).Count(&matches).Error; err != nil || matches == 0 {
+					t.sendCallbackAnswerTgBot(callbackQuery.ID, t.I18nBot("tgbot.noResult"))
+					return
+				}
+			}
+			switch dataArray[0] {
 			case "panel_debt", "panel_expired":
 				if callbackQuery.Message.GetChat().Type != "private" || chatId != callbackQuery.From.ID {
 					return
@@ -865,7 +875,7 @@ func (t *Tgbot) answerCallback(callbackQuery *telego.CallbackQuery, isAdmin bool
 					t.sendCallbackAnswerTgBot(callbackQuery.ID, err.Error())
 					return
 				}
-				clientsKB, err := t.getInboundClientsFor(inboundIdInt, "client_sub_links")
+				clientsKB, err := t.getInboundClientsFor(chatId, inboundIdInt, "client_sub_links")
 				if err != nil {
 					t.sendCallbackAnswerTgBot(callbackQuery.ID, err.Error())
 					return
@@ -879,7 +889,7 @@ func (t *Tgbot) answerCallback(callbackQuery *telego.CallbackQuery, isAdmin bool
 					t.sendCallbackAnswerTgBot(callbackQuery.ID, err.Error())
 					return
 				}
-				clientsKB, err := t.getInboundClientsFor(inboundIdInt, "client_individual_links")
+				clientsKB, err := t.getInboundClientsFor(chatId, inboundIdInt, "client_individual_links")
 				if err != nil {
 					t.sendCallbackAnswerTgBot(callbackQuery.ID, err.Error())
 					return
@@ -893,7 +903,7 @@ func (t *Tgbot) answerCallback(callbackQuery *telego.CallbackQuery, isAdmin bool
 					t.sendCallbackAnswerTgBot(callbackQuery.ID, err.Error())
 					return
 				}
-				clientsKB, err := t.getInboundClientsFor(inboundIdInt, "client_qr_links")
+				clientsKB, err := t.getInboundClientsFor(chatId, inboundIdInt, "client_qr_links")
 				if err != nil {
 					t.sendCallbackAnswerTgBot(callbackQuery.ID, err.Error())
 					return
@@ -1638,7 +1648,7 @@ func (t *Tgbot) answerCallback(callbackQuery *telego.CallbackQuery, isAdmin bool
 					t.sendCallbackAnswerTgBot(callbackQuery.ID, err.Error())
 					return
 				}
-				clients, err := t.getInboundClients(inboundIdInt)
+				clients, err := t.getInboundClientsFor(chatId, inboundIdInt, "client_get_usage")
 				if err != nil {
 					t.sendCallbackAnswerTgBot(callbackQuery.ID, err.Error())
 					return
@@ -2041,7 +2051,8 @@ func (t *Tgbot) answerCallback(callbackQuery *telego.CallbackQuery, isAdmin bool
 		t.SendMsgToTgbot(chatId, t.I18nBot("tgbot.messages.AreYouSure"), inlineKeyboard)
 	case "reset_all_traffics_c":
 		t.deleteMessageTgBot(chatId, callbackQuery.Message.GetMessageID())
-		emails, err := t.inboundService.getAllEmails()
+		var emails []string
+		err := panelBotClients(chatId).Pluck("client_traffics.email", &emails).Error
 		if err != nil {
 			t.SendMsgToTgbot(chatId, t.I18nBot("tgbot.answers.errorOperation"), tu.ReplyKeyboardRemove())
 			return
@@ -3070,38 +3081,25 @@ func (t *Tgbot) getInboundsFor(nextAction string) (*telego.InlineKeyboardMarkup,
 }
 
 // getInboundClientsFor lists clients of an inbound with a specific action prefix to be appended with email
-func (t *Tgbot) getInboundClientsFor(inboundID int, action string) (*telego.InlineKeyboardMarkup, error) {
-	inbound, err := t.inboundService.GetInbound(inboundID)
-	if err != nil {
-		logger.Warning("getInboundClientsFor run failed:", err)
-		return nil, errors.New(t.I18nBot("tgbot.answers.getInboundsFailed"))
-	}
-	clients, err := t.inboundService.GetClients(inbound)
-	var buttons []telego.InlineKeyboardButton
-
-	if err != nil {
+func (t *Tgbot) getInboundClientsFor(chatID int64, inboundID int, action string) (*telego.InlineKeyboardMarkup, error) {
+	var emails []string
+	if err := panelBotClients(chatID).Where("client_traffics.inbound_id = ?", inboundID).
+		Pluck("client_traffics.email", &emails).Error; err != nil {
 		logger.Warning("GetInboundClients run failed:", err)
 		return nil, errors.New(t.I18nBot("tgbot.answers.getInboundsFailed"))
-	} else {
-		if len(clients) > 0 {
-			for _, client := range clients {
-				buttons = append(buttons, tu.InlineKeyboardButton(client.Email).WithCallbackData(t.encodeQuery(action+" "+client.Email)))
-			}
-
-		} else {
-			return nil, errors.New(t.I18nBot("tgbot.answers.getClientsFailed"))
-		}
-
 	}
-	cols := 0
-	if len(buttons) < 6 {
-		cols = 3
-	} else {
+	if len(emails) == 0 {
+		return nil, errors.New(t.I18nBot("tgbot.answers.getClientsFailed"))
+	}
+	buttons := make([]telego.InlineKeyboardButton, 0, len(emails))
+	for _, email := range emails {
+		buttons = append(buttons, tu.InlineKeyboardButton(email).WithCallbackData(t.encodeQuery(action+" "+email)))
+	}
+	cols := 3
+	if len(buttons) >= 6 {
 		cols = 2
 	}
-	keyboard := tu.InlineKeyboardGrid(tu.InlineKeyboardCols(cols, buttons...))
-
-	return keyboard, nil
+	return tu.InlineKeyboardGrid(tu.InlineKeyboardCols(cols, buttons...)), nil
 }
 
 // getInboundsAddClient creates an inline keyboard for adding clients to inbounds.
@@ -3144,41 +3142,6 @@ func (t *Tgbot) getInboundsAddClient() (*telego.InlineKeyboardMarkup, error) {
 	}
 
 	keyboard := tu.InlineKeyboardGrid(tu.InlineKeyboardCols(cols, buttons...))
-	return keyboard, nil
-}
-
-// getInboundClients creates an inline keyboard with clients of a specific inbound.
-func (t *Tgbot) getInboundClients(id int) (*telego.InlineKeyboardMarkup, error) {
-	inbound, err := t.inboundService.GetInbound(id)
-	if err != nil {
-		logger.Warning("getIboundClients run failed:", err)
-		return nil, errors.New(t.I18nBot("tgbot.answers.getInboundsFailed"))
-	}
-	clients, err := t.inboundService.GetClients(inbound)
-	var buttons []telego.InlineKeyboardButton
-
-	if err != nil {
-		logger.Warning("GetInboundClients run failed:", err)
-		return nil, errors.New(t.I18nBot("tgbot.answers.getInboundsFailed"))
-	} else {
-		if len(clients) > 0 {
-			for _, client := range clients {
-				buttons = append(buttons, tu.InlineKeyboardButton(client.Email).WithCallbackData(t.encodeQuery("client_get_usage "+client.Email)))
-			}
-
-		} else {
-			return nil, errors.New(t.I18nBot("tgbot.answers.getClientsFailed"))
-		}
-
-	}
-	cols := 0
-	if len(buttons) < 6 {
-		cols = 3
-	} else {
-		cols = 2
-	}
-	keyboard := tu.InlineKeyboardGrid(tu.InlineKeyboardCols(cols, buttons...))
-
 	return keyboard, nil
 }
 
@@ -3451,7 +3414,7 @@ func (t *Tgbot) searchPanelClients(chatID int64, query string) {
 		Name     string
 		IsShared bool
 	}
-	err := database.GetDB().Model(&xray.ClientTraffic{}).
+	err := panelBotClients(chatID).
 		Select("MIN(client_traffics.id) AS id, MIN(client_traffics.email) AS email, COALESCE(shared_clients.name, '') AS name, shared_clients.id IS NOT NULL AS is_shared").
 		Joins("LEFT JOIN shared_clients ON shared_clients.id = client_traffics.shared_client_id").
 		Where("INSTR(LOWER(client_traffics.email), LOWER(?)) > 0 OR INSTR(LOWER(shared_clients.name), LOWER(?)) > 0", query, query).
@@ -3493,6 +3456,11 @@ func (t *Tgbot) searchPanelClients(chatID int64, query string) {
 
 // searchClient searches for a client by email and sends the information.
 func (t *Tgbot) searchClient(chatId int64, email string, messageID ...int) {
+	var matches int64
+	if err := panelBotClients(chatId).Where("client_traffics.email = ?", email).Count(&matches).Error; err != nil || matches == 0 {
+		t.SendMsgToTgbot(chatId, t.I18nBot("tgbot.noResult"))
+		return
+	}
 	traffic, err := t.inboundService.GetClientTrafficByEmail(email)
 	if err != nil {
 		logger.Warning(err)
@@ -3650,6 +3618,11 @@ func (t *Tgbot) searchInbound(chatId int64, remark string) {
 
 // getExhausted retrieves and sends information about exhausted clients.
 func (t *Tgbot) getExhausted(chatId int64) {
+	admin, err := panelBotAdmin(chatId)
+	if err != nil {
+		t.SendMsgToTgbot(chatId, t.I18nBot("tgbot.wentWrong"))
+		return
+	}
 	trDiff := int64(0)
 	exDiff := int64(0)
 	now := time.Now().Unix() * 1000
@@ -3679,7 +3652,7 @@ func (t *Tgbot) getExhausted(chatId int64) {
 			}
 			if len(inbound.ClientStats) > 0 {
 				for _, client := range inbound.ClientStats {
-					if client.ExpiryTime > 0 && client.ExpiryTime <= now {
+					if inbound.ClientOwnerID(client) != admin.Id || (client.ExpiryTime > 0 && client.ExpiryTime <= now) {
 						continue
 					}
 					if client.Enable {
@@ -3839,7 +3812,12 @@ func (t *Tgbot) onlineClients(chatId int64, messageID ...int) {
 		return
 	}
 
-	onlines := p.GetOnlineClients()
+	var onlines []string
+	if err := panelBotClients(chatId).Where("client_traffics.email IN ?", p.GetOnlineClients()).
+		Pluck("client_traffics.email", &onlines).Error; err != nil {
+		t.SendMsgToTgbot(chatId, t.I18nBot("tgbot.wentWrong"))
+		return
+	}
 	onlinesCount := len(onlines)
 	output := t.I18nBot("tgbot.messages.onlinesCount", "Count=="+fmt.Sprint(onlinesCount))
 	keyboard := tu.InlineKeyboard(tu.InlineKeyboardRow(

@@ -213,6 +213,7 @@
 
 [pages.inbounds]
 "allTimeTraffic" = "All-time Traffic"
+"trafficWithoutDirection" = "Earlier usage without an upload/download breakdown"
 "allTimeTrafficUsage" = "All Time Total Usage"
 "title" = "Inbounds"
 "totalDownUp" = "Total Sent/Received"

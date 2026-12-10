@@ -916,6 +916,7 @@ class IntlUtil {
 
     static formatShortDate(timestamp, language = LanguageManager.getLanguage()) {
         return new Intl.DateTimeFormat(language, {
+            calendar: language.split('-')[0] === 'en' ? 'persian' : undefined,
             day: 'numeric',
             month: 'long',
         }).format(timestamp);

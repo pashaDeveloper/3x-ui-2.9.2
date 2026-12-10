@@ -9,6 +9,7 @@ import (
 	"github.com/mhsanaei/3x-ui/v2/database"
 	"github.com/mhsanaei/3x-ui/v2/database/model"
 	"github.com/mhsanaei/3x-ui/v2/xray"
+	"gorm.io/gorm"
 )
 
 func TestRenewalAndDebtSettlement(t *testing.T) {
@@ -35,6 +36,11 @@ func TestRenewalAndDebtSettlement(t *testing.T) {
 	if err := db.Model(&stats).Updates(map[string]any{"up": 64, "down": 128, "all_time": 400}).Error; err != nil {
 		t.Fatal(err)
 	}
+	if err := db.Transaction(func(tx *gorm.DB) error {
+		return service.addClientTraffic(tx, []*xray.ClientTraffic{{Email: "client", Up: 3, Down: 4}})
+	}); err != nil {
+		t.Fatal(err)
+	}
 	before := time.Now().UnixMilli()
 	if err := service.RenewClient(inbound.Id, "client", 0); err != nil {
 		t.Fatal(err)
@@ -42,7 +48,8 @@ func TestRenewalAndDebtSettlement(t *testing.T) {
 	if err := db.First(&stats).Error; err != nil {
 		t.Fatal(err)
 	}
-	if stats.DebtPeriods != 2 || stats.Up != 0 || stats.Down != 0 || stats.AllTime != 400 ||
+	if stats.DebtPeriods != 2 || stats.Up != 0 || stats.Down != 0 || stats.AllTime != 407 ||
+		stats.AllTimeUp != 67 || stats.AllTimeDown != 132 || stats.LastOnline == 0 ||
 		stats.ValidityStart < before || stats.ExpiryTime-stats.ValidityStart != 30*86400000 {
 		t.Fatalf("unexpected first renewal: %+v", stats)
 	}

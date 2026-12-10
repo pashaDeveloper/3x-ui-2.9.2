@@ -389,9 +389,23 @@ func TestDelegatedAdminsAreIsolated(t *testing.T) {
 	check(db.Model(&inactive).Update("all_time", 100).Error)
 	w = request("GET", wizardPath+"/info", "", rootCookie)
 	if !strings.Contains(w.Body.String(), `"active":1`) || !strings.Contains(w.Body.String(), `"inactive":1`) ||
-		!strings.Contains(w.Body.String(), `"bytes":32212254720`) {
+		!strings.Contains(w.Body.String(), `"bytes":32212254720,"days":30`) {
 		t.Fatal("administrator quota or activity summary is incorrect: ", w.Body.String())
 	}
+	start := time.Now().UnixMilli()
+	shared := model.SharedClient{ID: "report-plan", OwnerID: wizardAdmin.Id, Name: "shared",
+		Total: 7 << 30, CreatedAt: start, ExpiryTime: start + 14*86400000}
+	check(db.Create(&shared).Error)
+	sharedConnection := xray.ClientTraffic{InboundId: added.Id, CreatorAdminID: wizardAdmin.Id,
+		SharedClientID: shared.ID, Email: "report-shared@example", Enable: true}
+	check(db.Create(&sharedConnection).Error)
+	w = request("GET", wizardPath+"/info", "", rootCookie)
+	if !strings.Contains(w.Body.String(), `"bytes":7516192768,"days":14`) ||
+		strings.Contains(w.Body.String(), `"bytes":0`) {
+		t.Fatal("administrator report did not use the shared account plan: ", w.Body.String())
+	}
+	check(db.Delete(&sharedConnection).Error)
+	check(db.Delete(&shared).Error)
 	w = request("POST", wizardPath+"/reset", "", rootCookie)
 	if !strings.Contains(w.Body.String(), `"success":true`) {
 		t.Fatal(w.Body.String())

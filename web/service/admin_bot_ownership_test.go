@@ -44,6 +44,14 @@ func TestAdminBotAssignedInboundShowsOnlyOwnClients(t *testing.T) {
 			t.Fatalf("%q returned clients outside the admin scope: %q", command, reply)
 		}
 	}
+	var mainBotEmails []string
+	if err := panelBotClients(123).Where("client_traffics.inbound_id = ?", inbound.Id).
+		Pluck("client_traffics.email", &mainBotEmails).Error; err != nil {
+		t.Fatal(err)
+	}
+	if len(mainBotEmails) != 1 || mainBotEmails[0] != "owner@example" {
+		t.Fatalf("main bot returned clients outside its ownership: %v", mainBotEmails)
+	}
 	for _, command := range []string{"/status owner@example", "/disable owner@example", "/enable owner@example"} {
 		if reply := adminBotCommand(admin, command); reply != "Client unavailable." {
 			t.Fatalf("%q unexpectedly returned %q", command, reply)

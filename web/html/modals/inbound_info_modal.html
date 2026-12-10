@@ -382,11 +382,8 @@
           </td>
           <td>
             <template v-if="validityEnd > 0">
-              <div style="width: 160px; max-width: 100%; margin-inline: auto; text-align: start">
-                <div style="display: flex; justify-content: space-between; gap: 8px">
-                  <span title='{{ i18n "subscription.startDate" }}'>[[ validityStart > 0 ? IntlUtil.formatShortDate(validityStart) : '—' ]]</span>
-                  <span title='{{ i18n "subscription.endDate" }}'>[[ IntlUtil.formatShortDate(validityEnd) ]]</span>
-                </div>
+              <div class="client-validity-meter client-validity-range">
+                <span title='{{ i18n "subscription.startDate" }}'>[[ validityStart > 0 ? IntlUtil.formatShortDate(validityStart) : '—' ]]</span>
                 <div>
                   <a-progress :percent="validityPercent ?? 0" :aria-hidden="validityPercent === null"
                     :show-info="false" stroke-color="#1677b8" stroke-linecap="square"></a-progress>
@@ -395,6 +392,7 @@
                     [[ IntlUtil.formatNumber(remainingDays) ]] {{ i18n "day" }}
                   </div>
                 </div>
+                <span title='{{ i18n "subscription.endDate" }}'>[[ IntlUtil.formatShortDate(validityEnd) ]]</span>
               </div>
             </template>
             <a-tag v-else-if="validityEnd < 0" color="green">[[

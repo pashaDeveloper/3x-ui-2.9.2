@@ -3,7 +3,7 @@
 <script src="{{ .base_path }}assets/moment/moment-jalali.min.js?{{ .cur_ver }}"></script>
 <script src="{{ .base_path }}assets/vue/vue.min.js?{{ .cur_ver }}"></script>
 <script src="{{ .base_path }}assets/ant-design-vue/antd.min.js"></script>
-<script src="{{ .base_path }}assets/js/util/index.js?{{ .cur_ver }}&amp;rev=activity-validity-locale"></script>
+<script src="{{ .base_path }}assets/js/util/index.js?{{ .cur_ver }}&amp;rev=persian-validity"></script>
 <script src="{{ .base_path }}assets/qrcode/qrious2.min.js?{{ .cur_ver }}"></script>
 <style>
     .subscription-page .subscription-config {
@@ -62,6 +62,13 @@
     .subscription-page .subscription-meter-labels {
         display: flex;
         justify-content: space-between;
+        gap: 8px;
+    }
+
+    .subscription-page .subscription-validity-range {
+        display: grid;
+        grid-template-columns: max-content minmax(32px, 1fr) max-content;
+        align-items: baseline;
         gap: 8px;
     }
 
@@ -178,26 +185,22 @@
                                     </div>
                                 </a-descriptions-item>
                                 <a-descriptions-item label='{{ i18n "subscription.expiry" }}'>
-                                    <div v-if="validityEnd > 0" class="subscription-meter" :class="{ 'subscription-meter-low': lowValidity }">
-                                        <div class="subscription-meter-labels">
-                                            <span title='{{ i18n "subscription.startDate" }}'>[[ app.validityStart > 0 ? shortDate(app.validityStart) : '—' ]]</span>
-                                            <span title='{{ i18n "subscription.endDate" }}'>[[ shortDate(validityEnd) ]]</span>
-                                        </div>
+                                    <div v-if="validityEnd > 0" class="subscription-meter subscription-validity-range" :class="{ 'subscription-meter-low': lowValidity }">
+                                        <span title='{{ i18n "subscription.startDate" }}'>[[ app.validityStart > 0 ? shortDate(app.validityStart) : '—' ]]</span>
                                         <div>
                                             <a-progress :percent="validityPercent ?? 0" :aria-hidden="validityPercent === null"
                                                 :show-info="false" :stroke-color="lowValidity ? '#d9363e' : '#1677b8'" stroke-linecap="square"></a-progress>
                                             <div class="subscription-validity-remaining" :style="{ '--validity-position': (validityPercent ?? 0) + '%' }">[[ formatNumber(remainingDays) ]] {{ i18n "day" }}</div>
                                         </div>
+                                        <span title='{{ i18n "subscription.endDate" }}'>[[ shortDate(validityEnd) ]]</span>
                                     </div>
-                                    <div v-else class="subscription-meter">
-                                        <div class="subscription-meter-labels">
-                                            <span title='{{ i18n "subscription.startDate" }}'>[[ app.validityStart > 0 && app.expireMs >= 0 ? shortDate(app.validityStart) : '—' ]]</span>
-                                            <span title='{{ i18n "subscription.endDate" }}'>[[ app.wireguardDays || app.expireMs < 0 ? '—' : '∞' ]]</span>
-                                        </div>
+                                    <div v-else class="subscription-meter subscription-validity-range">
+                                        <span title='{{ i18n "subscription.startDate" }}'>[[ app.validityStart > 0 && app.expireMs >= 0 ? shortDate(app.validityStart) : '—' ]]</span>
                                         <div class="subscription-meter-unlimited" aria-hidden="true">
                                             <a-progress :percent="100" :show-info="false" stroke-color="#1677b8" stroke-linecap="square"></a-progress>
                                             <span v-if="!app.wireguardDays && app.expireMs === 0" class="subscription-meter-unlimited-symbol">∞</span>
                                         </div>
+                                        <span title='{{ i18n "subscription.endDate" }}'>[[ app.wireguardDays || app.expireMs < 0 ? '—' : '∞' ]]</span>
                                     </div>
                                 </a-descriptions-item>
                             </a-descriptions>

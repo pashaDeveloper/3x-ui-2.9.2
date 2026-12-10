@@ -19,7 +19,29 @@ import (
 	"github.com/mymmrac/telego"
 	tu "github.com/mymmrac/telego/telegoutil"
 	ptime "github.com/yaa110/go-persian-calendar"
+	"gorm.io/gorm"
 )
+
+func panelBotAdmin(chatID int64) (model.User, error) {
+	var admin model.User
+	db := database.GetDB()
+	err := db.Where("is_superuser = ? AND admin_telegram_id = ?", true, chatID).First(&admin).Error
+	if database.IsNotFound(err) {
+		err = db.Where("is_superuser = ?", true).First(&admin).Error
+	}
+	return admin, err
+}
+
+func panelBotClients(chatID int64) *gorm.DB {
+	query := database.GetDB().Model(&xray.ClientTraffic{})
+	admin, err := panelBotAdmin(chatID)
+	if err != nil {
+		query.AddError(err)
+		return query
+	}
+	return query.Joins("JOIN inbounds ON inbounds.id = client_traffics.inbound_id").
+		Where("COALESCE(NULLIF(client_traffics.creator_admin_id, 0), inbounds.user_id) = ?", admin.Id)
+}
 
 type panelClientDraft struct {
 	token   string
@@ -176,18 +198,13 @@ func (t *Tgbot) finishPanelClientCreation(chatID int64, inboundID int, draft *pa
 		t.SendMsgToTgbot(chatID, "این پلن دیگر در پنل در دسترس نیست.")
 		return
 	}
-	var admin model.User
-	db := database.GetDB()
-	admins := db.Where("is_superuser = ?", true)
-	err = admins.Where("admin_telegram_id = ?", chatID).First(&admin).Error
-	if database.IsNotFound(err) {
-		err = db.Where("is_superuser = ?", true).First(&admin).Error
-	}
+	admin, err := panelBotAdmin(chatID)
 	if err != nil {
 		t.SendMsgToTgbot(chatID, "حساب مدیر کل پنل پیدا نشد.")
 		return
 	}
 	var traffic xray.ClientTraffic
+	db := database.GetDB()
 	if inbound.Protocol == model.WireGuard {
 		links, err := CreateSharedClient(admin.Id, SharedClientRequest{
 			Name: draft.name, VolumeGB: preset.VolumeGB, Days: preset.Days, InboundIDs: []int{inboundID},
@@ -215,7 +232,7 @@ func (t *Tgbot) finishPanelClientCreation(chatID int64, inboundID int, draft *pa
 func (t *Tgbot) sendPanelClientReceipt(chatID int64, id int, sendQR bool) {
 	var traffic xray.ClientTraffic
 	db := database.GetDB()
-	if err := db.First(&traffic, id).Error; err != nil {
+	if err := panelBotClients(chatID).First(&traffic, "client_traffics.id = ?", id).Error; err != nil {
 		t.SendMsgToTgbot(chatID, "اطلاعات این کاربر در دسترس نیست.")
 		return
 	}

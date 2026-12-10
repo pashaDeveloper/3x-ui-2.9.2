@@ -213,6 +213,7 @@
 
 [pages.inbounds]
 "allTimeTraffic" = "کل ترافیک"
+"trafficWithoutDirection" = "مصرف قبلی بدون تفکیک آپلود و دانلود"
 "allTimeTrafficUsage" = "کل استفاده در تمام مدت"
 "title" = "کاربران"
 "totalDownUp" = "دریافت/ارسال کل"

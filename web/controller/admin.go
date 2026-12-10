@@ -84,9 +84,11 @@ func registerAdminRoutes(g *gin.RouterGroup) {
 		}
 		type volumeGroup struct {
 			Bytes    int64 `json:"bytes"`
+			Days     int64 `json:"days"`
 			Active   int64 `json:"active"`
 			Inactive int64 `json:"inactive"`
 			Count    int64 `json:"count"`
+			Debtors  int64 `json:"debtors"`
 		}
 		var admin model.User
 		var online int64
@@ -103,22 +105,40 @@ func registerAdminRoutes(g *gin.RouterGroup) {
 			online = counts[id]
 			return tx.Table("client_traffics c").
 				Joins("JOIN inbounds i ON i.id = c.inbound_id").
+				Joins("LEFT JOIN shared_clients sc ON sc.id = c.shared_client_id").
 				Where(adminClientOwner+" = ?", id).
-				Select(`COALESCE(c.total, 0) AS bytes, COUNT(*) AS count,
+				Select(`COALESCE(sc.total, c.total, 0) AS bytes,
+					CASE
+						WHEN sc.created_at > 0 AND sc.expiry_time > sc.created_at
+							THEN (sc.expiry_time - sc.created_at + 86399999) / 86400000
+						WHEN c.validity_start > 0 AND c.expiry_time > c.validity_start
+							THEN (c.expiry_time - c.validity_start + 86399999) / 86400000
+						WHEN c.expiry_time < 0 THEN (-c.expiry_time + 86399999) / 86400000
+						WHEN c.expiry_time > 0 AND json_valid(i.settings) THEN COALESCE((
+							SELECT MAX(1, CAST(ROUND((c.expiry_time - json_extract(peer.value, '$.created_at')) / 86400000.0) AS INTEGER))
+							FROM json_each(i.settings, '$.clients') peer
+							WHERE peer.type = 'object' AND json_extract(peer.value, '$.email') = c.email
+								AND json_extract(peer.value, '$.created_at') BETWEEN 1 AND c.expiry_time - 1
+							LIMIT 1
+						), 0)
+						ELSE 0
+					END AS days, COUNT(*) AS count,
 					SUM(CASE WHEN c.enable THEN 1 ELSE 0 END) AS active,
-					SUM(CASE WHEN c.enable THEN 0 ELSE 1 END) AS inactive`).
-				Group("COALESCE(c.total, 0)").Order("bytes").Scan(&groups).Error
+					SUM(CASE WHEN c.enable THEN 0 ELSE 1 END) AS inactive,
+					SUM(CASE WHEN c.debt_periods > 0 THEN 1 ELSE 0 END) AS debtors`).
+				Group("bytes, days").Order("bytes, days").Scan(&groups).Error
 		})
 		if err != nil {
 			jsonObj(c, nil, err)
 			return
 		}
-		var active, inactive int64
+		var active, inactive, debtors int64
 		for _, group := range groups {
 			active += group.Active
 			inactive += group.Inactive
+			debtors += group.Debtors
 		}
-		jsonObj(c, gin.H{"admin": admin, "active": active, "inactive": inactive, "online": online, "volumeGroups": groups}, nil)
+		jsonObj(c, gin.H{"admin": admin, "active": active, "inactive": inactive, "online": online, "debtors": debtors, "volumeGroups": groups}, nil)
 	})
 	admins.GET("/:id", func(c *gin.Context) {
 		var admin model.User

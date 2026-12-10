@@ -37,7 +37,7 @@
 <template slot="online" slot-scope="text, client, index">
   <a-popover :overlay-class-name="themeSwitcher.currentTheme">
     <template slot="content" >
-      {{ i18n "lastOnline" }}: [[ formatLastOnline(client.email) ]]
+      {{ i18n "lastOnline" }}: [[ formatLastOnline(client.email, getClientStats(record, client.email)?.lastOnline) ]]
     </template>
     <template v-if="client.enable && isClientOnline(client.email)">
       <a-tag color="green">{{ i18n "online" }}</a-tag>
@@ -72,6 +72,12 @@
         </a-tooltip>
         {{ end }}
       </a-space>
+      <div class="client-row-usage">
+        <div>{{ i18n "lastOnline" }}: [[ formatLastOnline(client.email, getClientStats(record, client.email)?.lastOnline) ]]</div>
+        <div v-if="getClientStats(record, client.email)">
+          {{ i18n "pages.inbounds.allTimeTraffic" }}: [[ formatClientLifetime(getClientStats(record, client.email)) ]]
+        </div>
+      </div>
       <template v-if="client.comment && client.comment.trim()">
         <a-tooltip v-if="client.comment.length > 50" :overlay-class-name="themeSwitcher.currentTheme">
           <template slot="title">
@@ -241,16 +247,18 @@
     <span v-else>?</span>
   </template>
   <div class="client-validity-meter">
-    <div class="client-validity-dates">
+    <div class="client-validity-range">
       <span title='{{ i18n "subscription.startDate" }}'>[[ clientValidity(record, client).start > 0 ? IntlUtil.formatShortDate(clientValidity(record, client).start) : '—' ]]</span>
+      <div>
+        <a-progress :percent="clientValidity(record, client).percent" :show-info="false" stroke-linecap="square"
+          :stroke-color="!client.enable ? '#bcbcbc' : clientValidity(record, client).expiry > 0 && clientValidity(record, client).remaining < 5 ? '#d9363e' : '#1677b8'"></a-progress>
+        <div style="position: relative; display: flex; justify-content: center; width: 0; white-space: nowrap; transition: inset-inline-start .4s cubic-bezier(.08,.82,.17,1)"
+          :style="{ insetInlineStart: (clientValidity(record, client).expiry === 0 ? 50 : clientValidity(record, client).percent) + '%' }">
+          <span v-if="clientValidity(record, client).expiry === 0">∞</span>
+          <span v-else>[[ IntlUtil.formatNumber(clientValidity(record, client).remaining) ]] {{ i18n "day" }}</span>
+        </div>
+      </div>
       <span title='{{ i18n "subscription.endDate" }}'>[[ clientValidity(record, client).expiry > 0 ? IntlUtil.formatShortDate(clientValidity(record, client).expiry) : clientValidity(record, client).expiry === 0 ? '∞' : '—' ]]</span>
-    </div>
-    <a-progress :percent="clientValidity(record, client).percent" :show-info="false" stroke-linecap="square"
-      :stroke-color="!client.enable ? '#bcbcbc' : clientValidity(record, client).expiry > 0 && clientValidity(record, client).remaining < 5 ? '#d9363e' : '#1677b8'"></a-progress>
-    <div style="position: relative; display: flex; justify-content: center; width: 0; white-space: nowrap; transition: inset-inline-start .4s cubic-bezier(.08,.82,.17,1)"
-      :style="{ insetInlineStart: (clientValidity(record, client).expiry === 0 ? 50 : clientValidity(record, client).percent) + '%' }">
-      <span v-if="clientValidity(record, client).expiry === 0">∞</span>
-      <span v-else>[[ IntlUtil.formatNumber(clientValidity(record, client).remaining) ]] {{ i18n "day" }}</span>
     </div>
   </div>
 </a-popover>

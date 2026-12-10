@@ -31,8 +31,10 @@
           <a-row :gutter="[isMobile ? 8 : 16, isMobile ? 0 : 12]" v-else>
             <a-col>
               <a-card size="small" :style="{ padding: '16px' }" hoverable>
-                <a-row>
-                  <a-col :sm="12" :md="5">
+                <a-collapse>
+                  <a-collapse-panel key="traffic-summary" header='{{ i18n "pages.inbounds.traffic" }}'>
+                  <a-row :gutter="[16, 8]">
+                  <a-col :xs="24" :sm="12" :md="6">
                     <a-custom-statistic
                       title='{{ i18n "pages.inbounds.totalDownUp" }}'
                       :value="`${SizeFormatter.sizeFormat(total.up)} / ${SizeFormatter.sizeFormat(total.down)}`">
@@ -41,7 +43,7 @@
                       </template>
                     </a-custom-statistic>
                   </a-col>
-                  <a-col :sm="12" :md="5">
+                  <a-col :xs="24" :sm="12" :md="6">
                     <a-custom-statistic
                       title='{{ i18n "pages.inbounds.totalUsage" }}'
                       :value="SizeFormatter.sizeFormat(total.up + total.down)"
@@ -51,7 +53,7 @@
                       </template>
                     </a-custom-statistic>
                   </a-col>
-                  <a-col :sm="12" :md="5">
+                  <a-col :xs="24" :sm="12" :md="6">
                     <a-custom-statistic
                       title='{{ i18n "pages.inbounds.allTimeTrafficUsage" }}'
                       :value="SizeFormatter.sizeFormat(total.allTime)"
@@ -61,7 +63,7 @@
                       </template>
                     </a-custom-statistic>
                   </a-col>
-                  <a-col :sm="12" :md="5">
+                  <a-col :xs="24" :sm="12" :md="6">
                     <a-custom-statistic
                       title='{{ i18n "pages.inbounds.inboundCount" }}'
                       :value="dbInbounds.length"
@@ -71,7 +73,10 @@
                       </template>
                     </a-custom-statistic>
                   </a-col>
-                  <a-col :sm="12" :md="4">
+                  </a-row>
+                  </a-collapse-panel>
+                </a-collapse>
+                <div style="margin-top: 12px">
                     <a-custom-statistic title='{{ i18n "clients" }}' value=" "
                       :style="{ marginTop: isMobile ? '10px' : 0 }">
                       <template #prefix>
@@ -113,22 +118,30 @@
                                 v-if="total.expiring.length">[[
                                 total.expiring.length ]]</a-tag>
                             </a-popover>
-                            <a-popover title='{{ i18n "online" }}'
+                            <a-popover title='{{ i18n "clientDebt.debtors" }}' :trigger="['hover', 'click']"
+                              :overlay-class-name="themeSwitcher.currentTheme">
+                              <template slot="content">
+                                <div v-for="debtor in total.debtors" :key="debtor.email">
+                                  <bdi>[[ debtor.email ]]</bdi> · [[ debtor.debtPeriods ]]
+                                </div>
+                              </template>
+                              <a-tag color="volcano"> {{ i18n "clientDebt.debtors" }} · [[ total.debtors.length ]]</a-tag>
+                            </a-popover>
+                            <a-popover title='{{ i18n "online" }}' :trigger="['hover', 'click']"
                               :overlay-class-name="themeSwitcher.currentTheme">
                               <template slot="content">
                                 <div
                                   v-for="clientEmail in onlineClients"><span>[[
                                     clientEmail ]]</span></div>
                               </template>
-                              <a-tag color="blue" v-if="onlineClients.length">[[
+                              <a-tag color="blue">{{ i18n "online" }} · [[
                                 onlineClients.length ]]</a-tag>
                             </a-popover>
                           </div>
                         </a-space>
                       </template>
                     </a-custom-statistic>
-                  </a-col>
-                </a-row>
+                </div>
               </a-card>
             </a-col>
             <a-col>
@@ -820,12 +833,24 @@
                           <a-switch :checked="!peer.disabled && (wireguardSharedStats(record, peer)?.enable ?? true)" :disabled="wireguardSaving || wireguardSharedStats(record, peer)?.enable === false"
                               @change="setWireguardPeerEnabled(peer, $event)"></a-switch>
                         </template>
-                        <template slot="online"><a-tag>—</a-tag></template>
+                        <template slot="online" slot-scope="text, peer">
+                          <a-tag v-if="isClientOnline(wireguardSharedStats(record, peer)?.email)" color="green">{{ i18n "online" }}</a-tag>
+                          <a-tag v-else-if="wireguardSharedStats(record, peer)">{{ i18n "offline" }}</a-tag>
+                          <a-tag v-else>—</a-tag>
+                        </template>
                         <template slot="client" slot-scope="text, peer">
-                          <a-space :size="8" style="white-space:nowrap">
-                            <span class="client-email">[[ peer.name || 'Peer ' + (wireguardPeerIndex(peer) + 1) ]]</span>
-                            <span class="client-comment">[[ peer.allowedIPs.join(', ') ]]</span>
-                          </a-space>
+                          <div>
+                            <a-space :size="8" style="white-space:nowrap">
+                              <span class="client-email">[[ peer.name || 'Peer ' + (wireguardPeerIndex(peer) + 1) ]]</span>
+                              <span class="client-comment">[[ peer.allowedIPs.join(', ') ]]</span>
+                            </a-space>
+                            <div class="client-row-usage">
+                              <div>{{ i18n "lastOnline" }}: [[ formatLastOnline(wireguardSharedStats(record, peer)?.email, wireguardSharedStats(record, peer)?.lastOnline) ]]</div>
+                              <div v-if="wireguardSharedStats(record, peer)">
+                                {{ i18n "pages.inbounds.allTimeTraffic" }}: [[ formatClientLifetime(wireguardSharedStats(record, peer)) ]]
+                              </div>
+                            </div>
+                          </div>
                         </template>
                         <template slot="traffic" slot-scope="text, peer">
                           <div class="tr-table-box">
@@ -840,12 +865,12 @@
                         </template>
                         <template slot="expiryTime" slot-scope="text, peer">
                           <div class="client-validity-meter">
-                            <div class="client-validity-dates">
+                            <div class="client-validity-range">
                               <span title='{{ i18n "subscription.startDate" }}'>[[ wireguardValidity(record, peer).start > 0 ? IntlUtil.formatShortDate(wireguardValidity(record, peer).start) : '—' ]]</span>
+                              <a-progress :percent="wireguardValidity(record, peer).percent"
+                                :show-info="false" stroke-color="#1677b8"></a-progress>
                               <span title='{{ i18n "subscription.endDate" }}'>[[ wireguardValidity(record, peer).expiry > 0 ? IntlUtil.formatShortDate(wireguardValidity(record, peer).expiry) : wireguardValidity(record, peer).unknown ? '—' : '∞' ]]</span>
                             </div>
-                            <a-progress :percent="wireguardValidity(record, peer).percent"
-                              :show-info="false" stroke-color="#1677b8"></a-progress>
                             <span v-if="wireguardValidity(record, peer).expiry > 0">[[ IntlUtil.formatNumber(wireguardValidity(record, peer).remaining) ]] {{ i18n "day" }}</span>
                           </div>
                         </template>
@@ -2233,8 +2258,20 @@
       getLastOnline(email) {
         return this.lastOnlineMap[email] || null
       },
-      formatLastOnline(email) {
-        return IntlUtil.formatActivityTime(this.getLastOnline(email));
+      formatLastOnline(email, lastOnline) {
+        const timestamp = Math.max(lastOnline || 0, this.getLastOnline(email) || 0);
+        if (!timestamp) return '—';
+        return IntlUtil.formatDate(timestamp < 10_000_000_000 ? timestamp * 1000 : timestamp);
+      },
+      formatClientLifetime(stats) {
+        const up = Math.max(stats.allTimeUp || 0, stats.up || 0);
+        const down = Math.max(stats.allTimeDown || 0, stats.down || 0);
+        const total = Math.max(stats.allTime || 0, up + down);
+        const format = bytes => SizeFormatter.sizeFormat(bytes);
+        const usage = `↑ ${format(up)} · ↓ ${format(down)} · Σ ${format(total)}`;
+        return total > up + down
+          ? usage + ` · {{ i18n "pages.inbounds.trafficWithoutDirection" }} ${format(total - up - down)}`
+          : usage;
       },
       isRemovable(dbInboundId) {
         return this.getInboundClients(this.dbInbounds.find(row => row.id === dbInboundId)).length > 1;
@@ -2482,7 +2519,7 @@
       },
       total() {
         let down = 0, up = 0, allTime = 0;
-        let clients = 0, deactive = [], depleted = [], expiring = [];
+        let clients = 0, deactive = [], depleted = [], expiring = [], debtors = [];
         this.dbInbounds.forEach(dbInbound => {
           down += dbInbound.down;
           up += dbInbound.up;
@@ -2492,6 +2529,7 @@
             deactive = deactive.concat(this.clientCount[dbInbound.id].deactive);
             depleted = depleted.concat(this.clientCount[dbInbound.id].depleted);
             expiring = expiring.concat(this.clientCount[dbInbound.id].expiring);
+            debtors = debtors.concat(this.clientCount[dbInbound.id].debtors);
           }
         });
         return {
@@ -2502,23 +2540,36 @@
           deactive: deactive,
           depleted: depleted,
           expiring: expiring,
+          debtors: debtors,
         };
       }
     },
   });
 </script>
 <style>
+  .client-row-usage {
+    font-size: 12px;
+    overflow-wrap: anywhere;
+    font-variant-numeric: tabular-nums;
+  }
+
   .client-validity-meter {
-    width: 160px;
+    width: 250px;
     max-width: 100%;
     margin-inline: auto;
     padding-inline: 8px;
   }
 
-  .client-validity-dates {
-    display: flex;
-    justify-content: space-between;
+  .client-validity-range {
+    display: grid;
+    grid-template-columns: max-content minmax(32px, 1fr) max-content;
+    align-items: baseline;
     gap: 8px;
+  }
+
+  .client-validity-range .ant-progress-outer {
+    margin-inline: 0;
+    padding-inline: 0;
   }
 
   .inbounds-search {

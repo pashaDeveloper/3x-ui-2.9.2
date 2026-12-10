@@ -120,16 +120,18 @@
                             </template>
                         </a-table-column>
                     </a-table>
-                    <a-table :data-source="adminInfo.volumeGroups" row-key="bytes" :pagination="false">
+                    <a-table :data-source="adminInfo.volumeGroups" :row-key="group => group.bytes + ':' + group.days" :pagination="false">
                         <a-table-column key="bytes" data-index="bytes" title='{{ i18n "admins.volume" }}'>
-                            <template slot-scope="bytes">
+                            <template slot-scope="bytes, group">
                                 <span v-if="bytes === 0">{{ i18n "admins.unlimited" }}</span>
                                 <span v-else>[[ SizeFormatter.sizeFormat(bytes) ]]</span>
+                                <span v-if="group.days"> · [[ group.days ]] {{ i18n "day" }}</span>
                             </template>
                         </a-table-column>
                         <a-table-column key="count" data-index="count" title='{{ i18n "admins.currentClients" }}'></a-table-column>
                         <a-table-column key="active" data-index="active" title='{{ i18n "admins.activeClients" }}'></a-table-column>
                         <a-table-column key="inactive" data-index="inactive" title='{{ i18n "admins.inactiveClients" }}'></a-table-column>
+                        <a-table-column key="debtors" data-index="debtors" title='{{ i18n "clientDebt.debtors" }}'></a-table-column>
                     </a-table>
                 </div>
                 <div v-else-if="adminInfoLoading" style="min-height:80px"></div>

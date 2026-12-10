@@ -14,6 +14,8 @@ type ClientTraffic struct {
 	Up               int64  `json:"up" form:"up"`
 	Down             int64  `json:"down" form:"down"`
 	AllTime          int64  `json:"allTime" form:"allTime"`
+	AllTimeUp        int64  `json:"allTimeUp" gorm:"default:0"`
+	AllTimeDown      int64  `json:"allTimeDown" gorm:"default:0"`
 	AdminPeriodBytes int64  `json:"-" gorm:"->;default:0"`
 	ExpiryTime       int64  `json:"expiryTime" form:"expiryTime"`
 	Total            int64  `json:"total" form:"total"`

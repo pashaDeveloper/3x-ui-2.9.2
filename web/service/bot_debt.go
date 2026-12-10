@@ -2,6 +2,7 @@ package service
 
 import (
 	"fmt"
+	"slices"
 	"strconv"
 	"time"
 
@@ -40,13 +41,23 @@ func (t *Tgbot) sendPanelClientList(chatID int64, page int, expired bool, messag
 	if expired {
 		title, action = "کاربران منقضی‌شده", "panel_expired"
 	}
-	inbounds, err := t.inboundService.GetAllInbounds()
+	admin, err := panelBotAdmin(chatID)
+	if err != nil {
+		t.SendMsgToTgbot(chatID, t.I18nBot("tgbot.wentWrong"))
+		return
+	}
+	inbounds, err := t.inboundService.GetAllInboundsWithSharedUsage()
 	if err != nil {
 		t.SendMsgToTgbot(chatID, "دریافت فهرست ممکن نشد.")
 		return
 	}
 	var clients []xray.ClientTraffic
 	var pages int
+	for _, inbound := range inbounds {
+		inbound.ClientStats = slices.DeleteFunc(inbound.ClientStats, func(client xray.ClientTraffic) bool {
+			return inbound.ClientOwnerID(client) != admin.Id
+		})
+	}
 	if expired {
 		const pageSize = 10
 		now := time.Now().UnixMilli()

@@ -1214,11 +1214,13 @@ func (s *InboundService) addClientTraffic(tx *gorm.DB, traffics []*xray.ClientTr
 	for dbTraffic_index := range dbClientTraffics {
 		for traffic_index := range traffics {
 			if dbClientTraffics[dbTraffic_index].Email == traffics[traffic_index].Email {
-				dbClientTraffics[dbTraffic_index].Up += traffics[traffic_index].Up
-				dbClientTraffics[dbTraffic_index].Down += traffics[traffic_index].Down
-				dbClientTraffics[dbTraffic_index].AllTime += (traffics[traffic_index].Up + traffics[traffic_index].Down)
-				if accountID := dbClientTraffics[dbTraffic_index].SharedClientID; accountID != "" {
-					delta := traffics[traffic_index]
+				stats, delta := dbClientTraffics[dbTraffic_index], traffics[traffic_index]
+				stats.AllTimeUp = max(stats.AllTimeUp, stats.Up) + delta.Up
+				stats.AllTimeDown = max(stats.AllTimeDown, stats.Down) + delta.Down
+				stats.Up += delta.Up
+				stats.Down += delta.Down
+				stats.AllTime += delta.Up + delta.Down
+				if accountID := stats.SharedClientID; accountID != "" {
 					if err := tx.Model(&model.SharedClient{}).Where("id = ?", accountID).Updates(map[string]any{
 						"up": gorm.Expr("up + ?", delta.Up), "down": gorm.Expr("down + ?", delta.Down),
 					}).Error; err != nil {
@@ -1227,9 +1229,9 @@ func (s *InboundService) addClientTraffic(tx *gorm.DB, traffics []*xray.ClientTr
 				}
 
 				// Add user in onlineUsers array on traffic
-				if traffics[traffic_index].Up+traffics[traffic_index].Down > 0 {
-					onlineClients = append(onlineClients, traffics[traffic_index].Email)
-					dbClientTraffics[dbTraffic_index].LastOnline = time.Now().UnixMilli()
+				if delta.Up+delta.Down > 0 {
+					onlineClients = append(onlineClients, delta.Email)
+					stats.LastOnline = time.Now().UnixMilli()
 				}
 				break
 			}
@@ -2484,8 +2486,12 @@ func (s *InboundService) MigrationRequirements() {
 	}
 	err = tx.Exec(`
 		UPDATE client_traffics
-		SET all_time = IFNULL(up, 0) + IFNULL(down, 0)
-		WHERE IFNULL(all_time, 0) = 0 AND (IFNULL(up, 0) + IFNULL(down, 0)) > 0
+		SET all_time = CASE WHEN IFNULL(all_time, 0) = 0 THEN IFNULL(up, 0) + IFNULL(down, 0) ELSE all_time END,
+		    all_time_up = MAX(IFNULL(all_time_up, 0), IFNULL(up, 0)),
+		    all_time_down = MAX(IFNULL(all_time_down, 0), IFNULL(down, 0))
+		WHERE (IFNULL(all_time, 0) = 0 AND IFNULL(up, 0) + IFNULL(down, 0) > 0)
+		   OR IFNULL(all_time_up, 0) < IFNULL(up, 0)
+		   OR IFNULL(all_time_down, 0) < IFNULL(down, 0)
 	`).Error
 
 	if err != nil {
