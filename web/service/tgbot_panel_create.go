@@ -68,7 +68,7 @@ func (t *Tgbot) handlePanelClientName(chatID int64, text string) bool {
 	}
 	rows := make([][]telego.InlineKeyboardButton, 0, len(presets))
 	for _, preset := range presets {
-		volume := fmt.Sprintf("%d GB", preset.VolumeGB)
+		volume := fmt.Sprintf("%d گیگابایت", preset.VolumeGB)
 		if preset.Default {
 			volume += " ⭐"
 		}
@@ -78,7 +78,7 @@ func (t *Tgbot) handlePanelClientName(chatID int64, text string) bool {
 			tu.InlineKeyboardButton(fmt.Sprintf("%d روز", preset.Days)).WithCallbackData(action),
 		))
 	}
-	t.SendMsgToTgbot(chatID, "پلن کاربر را انتخاب کنید.", tu.InlineKeyboard(rows...))
+	t.SendMsgToTgbot(chatID, "هر ردیف یک پلن است. برای انتخاب، روی حجم یا تعداد روز همان ردیف بزنید.", tu.InlineKeyboard(rows...))
 	return true
 }
 
