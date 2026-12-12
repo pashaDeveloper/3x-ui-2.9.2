@@ -56,12 +56,10 @@
           [[ clientDebt(record, client.email) ]]
         </a-button>
         <span class="client-email">[[ client.email ]]</span>
-        {{ if not .preset_client_limits }}
         <a-tooltip v-if="canRenewClient(record, client.email)" title='{{ i18n "clientDebt.renew" }}'>
           <a-button type="link" size="small" icon="retweet" aria-label='{{ i18n "clientDebt.renew" }}'
             @click.stop="renewClient(record, client.email)"></a-button>
         </a-tooltip>
-        {{ end }}
       </a-space>
       <a-space v-if="client.enable && isClientOnline(client.email)" class="client-row-usage" :size="4">
         <span>[[ formatOnlineActivity() ]]</span>
@@ -140,6 +138,10 @@
       <a-menu-item @click="resetClientTraffic(client,record.id)" v-if="client.email.length > 0">
         <a-icon :style="{ fontSize: '14px' }" type="retweet"></a-icon>
         {{ i18n "pages.inbounds.resetTraffic" }}
+      </a-menu-item>
+      <a-menu-item v-if="canRenewClient(record, client.email)" @click="renewClient(record, client.email)">
+        <a-icon :style="{ fontSize: '14px' }" type="reload"></a-icon>
+        {{ i18n "clientDebt.renew" }}
       </a-menu-item>
       <a-menu-item v-if="isRemovable(record.id)" @click="delClient(record.id,client)">
         <a-icon :style="{ fontSize: '14px' }" type="delete"></a-icon>

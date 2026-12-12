@@ -203,8 +203,8 @@
       <template slot="title">{{ i18n "pages.inbounds.resetTraffic" }}</template>
       <a-icon
         type="retweet"
-        @click="resetClientTraffic(client.email,clientStats.inboundId,$event.target)"
-        v-if="client.email.length > 0"
+        @click="resetClientTraffic(clientStats.email,clientStats.inboundId,$event.target)"
+        v-if="clientStats.email"
       ></a-icon>
     </a-tooltip>
   </a-form-item>

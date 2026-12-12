@@ -978,7 +978,7 @@
       <a-form-item label='{{ i18n "pages.xray.wireguard.publicKey" }}'>
         <a-input :value="wireguardDraft.peer.publicKey" readonly></a-input>
       </a-form-item>
-      <a-form-item v-if="clientPresets.length{{ if .preset_client_limits }} && wireguardDraft.index === null{{ end }}" label='{{ i18n "clientPresets.title" }}'>
+      <a-form-item v-if="clientPresets.length && !wireguardDraft.peer.sharedClientId" label='{{ i18n "clientPresets.title" }}'>
         <a-select :value="wireguardDraft.volumeGB != null && wireguardDraft.days != null ? wireguardDraft.volumeGB + ':' + wireguardDraft.days : undefined"
             :disabled="wireguardSaving" @change="setWireguardPlan">
           <a-select-option v-for="preset in wireguardPlanOptions()" :key="preset.volumeGB + ':' + preset.days">
@@ -1857,12 +1857,13 @@
           },
         });
       },
-      openEditClient(dbInboundId, client) {
-        dbInbound = this.dbInbounds.find(row => row.id === dbInboundId);
+      async openEditClient(dbInboundId, client) {
+        await this.loadClientPresets();
+        const dbInbound = this.dbInbounds.find(row => row.id === dbInboundId);
         if (!dbInbound) return;
-        clients = this.getInboundClients(dbInbound);
+        const clients = this.getInboundClients(dbInbound);
         if (!clients || !Array.isArray(clients)) return;
-        index = this.findIndexOfClient(dbInbound.protocol, clients, client);
+        const index = this.findIndexOfClient(dbInbound.protocol, clients, client);
         if (index < 0) return;
         clientModal.show({
           title: '{{ i18n "pages.client.edit"}}',
@@ -1870,9 +1871,7 @@
           dbInbound: dbInbound,
           index: index,
           confirm: async (client, dbInboundId, clientId) => {
-            clientModal.loading();
-            await this.updateClient(client, dbInboundId, clientId);
-            clientModal.close();
+            await this.updateClient(client, dbInboundId, clientId, clientModal);
           },
           isEdit: true
         });
@@ -1883,8 +1882,11 @@
         }
         switch (protocol) {
           case Protocols.TROJAN:
-          case Protocols.SHADOWSOCKS:
             return clients.findIndex(item => item && item.password === client.password && item.email === client.email);
+          case Protocols.SHADOWSOCKS:
+            return clients.findIndex(item => item && item.email === client.email);
+          case Protocols.HYSTERIA:
+            return clients.findIndex(item => item && item.auth === client.auth && item.email === client.email);
           default: return clients.findIndex(item => item && item.id === client.id && item.email === client.email);
         }
       },
@@ -1899,12 +1901,18 @@
         };
         await this.submit(`/panel/api/inbounds/addClient`, data, modal);
       },
-      async updateClient(client, dbInboundId, clientId) {
+      async updateClient(client, dbInboundId, clientId, modal) {
         const data = {
           id: dbInboundId,
           settings: '{"clients": [' + client.toString() + ']}',
         };
-        await this.submit(`/panel/api/inbounds/updateClient/${clientId}`, data, clientModal);
+        {{ if .preset_client_limits }}
+        if (modal?.selectedPreset) {
+          data.packageGB = modal.selectedPreset.volumeGB;
+          data.packageDays = modal.selectedPreset.days;
+        }
+        {{ end }}
+        await this.submit(`/panel/api/inbounds/updateClient/${encodeURIComponent(clientId)}`, data, modal);
       },
       resetTraffic(dbInboundId) {
         dbInbound = this.dbInbounds.find(row => row.id === dbInboundId);
@@ -2150,10 +2158,10 @@
             class: themeSwitcher.currentTheme,
             okText: '{{ i18n "reset"}}',
             cancelText: '{{ i18n "cancel"}}',
-            onOk: () => this.submit('/panel/api/inbounds/' + dbInboundId + '/resetClientTraffic/' + client.email),
+            onOk: () => this.submit('/panel/api/inbounds/' + dbInboundId + '/resetClientTraffic/' + encodeURIComponent(client.email)),
           })
         } else {
-          this.submit('/panel/api/inbounds/' + dbInboundId + '/resetClientTraffic/' + client.email);
+          this.submit('/panel/api/inbounds/' + dbInboundId + '/resetClientTraffic/' + encodeURIComponent(client.email));
         }
       },
       resetAllTraffic() {

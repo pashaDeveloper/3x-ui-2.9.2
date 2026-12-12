@@ -97,12 +97,12 @@ func (a *InboundController) saveWireGuardPeers(c *gin.Context) {
 		}
 		for i := range form.Peers {
 			plan, exists := plans[form.Peers[i].PublicKey]
-			if !exists {
-				requested := form.Peers[i].Package
-				if requested == nil {
-					jsonObj(c, nil, service.ErrClientPresetRequired)
-					return
-				}
+			requested := form.Peers[i].Package
+			switch {
+			case requested == nil && !exists:
+				jsonObj(c, nil, service.ErrClientPresetRequired)
+				return
+			case requested != nil && (plan == nil || requested.VolumeGB != plan.VolumeGB || requested.Days != plan.Days):
 				selected, err := (&service.SettingService{}).ResolveClientPreset(requested.VolumeGB, requested.Days)
 				if err != nil {
 					jsonObj(c, nil, err)
@@ -379,20 +379,46 @@ func (a *InboundController) delInboundClient(c *gin.Context) {
 func (a *InboundController) updateInboundClient(c *gin.Context) {
 	clientId := c.Param("clientId")
 
-	inbound := &model.Inbound{}
-	err := c.ShouldBind(inbound)
+	var form struct {
+		model.Inbound
+		PackageGB   *int64 `json:"packageGB" form:"packageGB"`
+		PackageDays *int   `json:"packageDays" form:"packageDays"`
+	}
+	err := c.ShouldBind(&form)
 	if err != nil {
 		jsonMsg(c, I18nWeb(c, "pages.inbounds.toasts.inboundUpdateSuccess"), err)
 		return
 	}
 
+	inbound := &form.Inbound
+	var plan *service.ClientPreset
 	if session.GetLoginUser(c).UsesClientPresets() {
-		if err := a.preserveClientLimits(inbound, clientId); err != nil {
+		switch {
+		case form.PackageGB == nil && form.PackageDays == nil:
+			err = a.preserveClientLimits(inbound, clientId)
+		case form.PackageGB == nil || form.PackageDays == nil:
+			err = service.ErrClientPresetRequired
+		default:
+			var selected service.ClientPreset
+			selected, err = (&service.SettingService{}).ResolveClientPreset(*form.PackageGB, *form.PackageDays)
+			plan = &selected
+		}
+		if err != nil {
 			jsonObj(c, nil, err)
 			return
 		}
 	}
-	needRestart, err := a.inboundService.UpdateInboundClient(inbound, clientId)
+	var needRestart bool
+	if plan != nil {
+		start := time.Now()
+		if err := applyClientDefaults(inbound, plan.VolumeGB<<30, start.Add(time.Duration(plan.Days)*24*time.Hour).UnixMilli(), 0); err != nil {
+			jsonObj(c, nil, err)
+			return
+		}
+		needRestart, err = a.inboundService.UpdateInboundClientPlan(inbound, clientId, start.UnixMilli())
+	} else {
+		needRestart, err = a.inboundService.UpdateInboundClient(inbound, clientId)
+	}
 	if err != nil {
 		jsonMsg(c, I18nWeb(c, "somethingWentWrong"), err)
 		return
@@ -464,10 +490,6 @@ func (a *InboundController) resetClientTraffic(c *gin.Context) {
 }
 
 func (a *InboundController) renewClient(c *gin.Context) {
-	if session.GetLoginUser(c).UsesClientPresets() {
-		c.AbortWithStatus(403)
-		return
-	}
 	id, err := strconv.Atoi(c.Param("id"))
 	if err != nil || id <= 0 {
 		jsonObj(c, nil, fmt.Errorf("invalid inbound ID"))

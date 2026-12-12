@@ -310,6 +310,7 @@ func TestDelegatedAdminsAreIsolated(t *testing.T) {
 		fmt.Sprintf("/panel/api/inbounds/%d/delClientByEmail/new@example", added.Id),
 		fmt.Sprintf("/panel/api/inbounds/%d/delClient/new-client", added.Id),
 		fmt.Sprintf("/panel/api/inbounds/%d/resetClientTraffic/new@example", added.Id),
+		fmt.Sprintf("/panel/api/inbounds/%d/renewClient/new@example", added.Id),
 	} {
 		if response := request("POST", path, "", wizardCookie); response.Code != http.StatusForbidden {
 			t.Fatalf("assigned inbound allowed another admin's client operation for %s: %s", path, response.Body.String())
@@ -327,7 +328,12 @@ func TestDelegatedAdminsAreIsolated(t *testing.T) {
 	if client == nil || client.TotalGB != 30<<30 || client.ExpiryTime < before || client.Reset != 0 {
 		t.Fatalf("selected package was not enforced: %+v", client)
 	}
-	w = request("POST", "/panel/api/inbounds/updateClient/wizard-client", addClient, wizardCookie)
+	editClient, err := url.ParseQuery(addClient)
+	check(err)
+	editClient.Del("packageGB")
+	editClient.Del("packageDays")
+	const updateWizardClient = "/panel/api/inbounds/updateClient/wizard-client"
+	w = request("POST", updateWizardClient, editClient.Encode(), wizardCookie)
 	if !strings.Contains(w.Body.String(), `"success":true`) {
 		t.Fatal(w.Body.String())
 	}
@@ -372,6 +378,18 @@ func TestDelegatedAdminsAreIsolated(t *testing.T) {
 		if len(saved.Peers) != 1 || saved.Peers[0].Package == nil ||
 			saved.Peers[0].Package.VolumeGB != 7 || saved.Peers[0].Package.Days != 14 {
 			t.Fatal("selected WireGuard package was not enforced")
+		}
+		peer = saved.Peers[0]
+		peer.Package = &service.ClientPreset{VolumeGB: 30, Days: 30}
+		body, err = json.Marshal(gin.H{"original": inbound.Settings, "peers": []service.WireGuardPeer{peer}})
+		check(err)
+		if response := request("POST", path, string(body), wizardCookie); !strings.Contains(response.Body.String(), `"success":true`) {
+			t.Fatal("the admin could not change the WireGuard plan: ", response.Body.String())
+		}
+		check(db.First(&inbound, inbound.Id).Error)
+		check(json.Unmarshal([]byte(inbound.Settings), &saved))
+		if plan := saved.Peers[0].Package; plan == nil || plan.VolumeGB != 30 || plan.Days != 30 {
+			t.Fatalf("the new WireGuard plan was not saved: %+v", plan)
 		}
 	})
 	w = request("GET", "/panel/api/admins", "", rootCookie)
@@ -426,6 +444,51 @@ func TestDelegatedAdminsAreIsolated(t *testing.T) {
 	if !strings.Contains(w.Body.String(), `"periodDeletedBytes":0`) ||
 		strings.Contains(w.Body.String(), `"deleted":1`) {
 		t.Fatal("deleted usage survived period reset: ", w.Body.String())
+	}
+	editClient.Set("packageGB", "7")
+	editClient.Set("packageDays", "30")
+	w = request("POST", updateWizardClient, editClient.Encode(), wizardCookie)
+	if !strings.Contains(w.Body.String(), service.ErrClientPresetRequired.Error()) {
+		t.Fatal("unconfigured client plan was accepted: ", w.Body.String())
+	}
+	editClient.Set("packageDays", "14")
+	w = request("POST", updateWizardClient, editClient.Encode(), wizardCookie)
+	if !strings.Contains(w.Body.String(), `"success":true`) {
+		t.Fatal("configured client plan could not be applied: ", w.Body.String())
+	}
+	inbounds := &service.InboundService{}
+	traffic, updatedClient, err := inbounds.GetClientByEmail("wizard@example")
+	check(err)
+	const planDuration = 14 * 86400000
+	if updatedClient.TotalGB != 7<<30 || traffic.Total != 7<<30 ||
+		traffic.ExpiryTime-traffic.ValidityStart != planDuration || updatedClient.ExpiryTime != traffic.ExpiryTime {
+		t.Fatalf("the new plan was not applied to the client and its traffic: %+v", traffic)
+	}
+
+	check(db.Model(traffic).Updates(map[string]any{"up": 100, "down": 200, "enable": false}).Error)
+	resetPath := fmt.Sprintf("/panel/api/inbounds/%d/resetClientTraffic/wizard%%40example", added.Id)
+	w = request("POST", resetPath, "", wizardCookie)
+	if !strings.Contains(w.Body.String(), `"success":true`) {
+		t.Fatal("the admin could not reset traffic: ", w.Body.String())
+	}
+	var resetTraffic xray.ClientTraffic
+	check(db.First(&resetTraffic, traffic.Id).Error)
+	if resetTraffic.Up != 0 || resetTraffic.Down != 0 || !resetTraffic.Enable ||
+		resetTraffic.ExpiryTime != traffic.ExpiryTime || resetTraffic.ValidityStart != traffic.ValidityStart ||
+		resetTraffic.DebtPeriods != traffic.DebtPeriods {
+		t.Fatalf("unexpected traffic after reset: %+v", resetTraffic)
+	}
+
+	renewPath := fmt.Sprintf("/panel/api/inbounds/%d/renewClient/wizard%%40example", added.Id)
+	w = request("POST", renewPath, fmt.Sprintf("expectedStart=%d", traffic.ValidityStart), wizardCookie)
+	if !strings.Contains(w.Body.String(), `"success":true`) {
+		t.Fatal("the admin could not renew the client: ", w.Body.String())
+	}
+	var renewed xray.ClientTraffic
+	check(db.First(&renewed, traffic.Id).Error)
+	if renewed.ValidityStart <= traffic.ValidityStart || renewed.ExpiryTime-renewed.ValidityStart != planDuration ||
+		renewed.Total != traffic.Total || renewed.DebtPeriods != traffic.DebtPeriods+1 {
+		t.Fatalf("unexpected traffic after renewal: %+v", renewed)
 	}
 	w = request("GET", wizardPath, "", rootCookie)
 	if !strings.Contains(w.Body.String(), `"telegramId":"54321"`) || strings.Contains(w.Body.String(), wizardAdmin.AdminBotToken) {

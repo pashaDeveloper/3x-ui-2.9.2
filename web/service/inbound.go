@@ -913,6 +913,14 @@ func (s *InboundService) DelInboundClient(inboundId int, clientId string) (bool,
 }
 
 func (s *InboundService) UpdateInboundClient(data *model.Inbound, clientId string) (bool, error) {
+	return s.updateInboundClient(data, clientId, 0)
+}
+
+func (s *InboundService) UpdateInboundClientPlan(data *model.Inbound, clientId string, validityStart int64) (bool, error) {
+	return s.updateInboundClient(data, clientId, validityStart)
+}
+
+func (s *InboundService) updateInboundClient(data *model.Inbound, clientId string, validityStart int64) (bool, error) {
 	// TODO: check if TrafficReset field is updating
 	clients, err := s.GetClients(data)
 	if err != nil {
@@ -960,6 +968,9 @@ func (s *InboundService) UpdateInboundClient(data *model.Inbound, clientId strin
 		return false, err
 	}
 	if account != nil {
+		if validityStart > 0 {
+			return false, common.NewError("The plan belongs to the shared account")
+		}
 		if clients[0].Enable && sharedAccountDepleted(account) {
 			return false, common.NewError("The shared account has reached its quota or expiry")
 		}
@@ -1039,7 +1050,7 @@ func (s *InboundService) UpdateInboundClient(data *model.Inbound, clientId strin
 
 	if len(clients[0].Email) > 0 {
 		if len(oldEmail) > 0 {
-			err = s.UpdateClientStat(tx, oldEmail, &clients[0])
+			err = s.updateClientStat(tx, oldEmail, &clients[0], validityStart)
 			if err != nil {
 				return false, err
 			}
@@ -1535,6 +1546,10 @@ func (s *InboundService) addClientStat(tx *gorm.DB, inboundId int, client *model
 }
 
 func (s *InboundService) UpdateClientStat(tx *gorm.DB, email string, client *model.Client) error {
+	return s.updateClientStat(tx, email, client, 0)
+}
+
+func (s *InboundService) updateClientStat(tx *gorm.DB, email string, client *model.Client, validityStart int64) error {
 	result := tx.Model(xray.ClientTraffic{}).
 		Where("email = ?", email).
 		Updates(map[string]any{
@@ -1544,8 +1559,8 @@ func (s *InboundService) UpdateClientStat(tx *gorm.DB, email string, client *mod
 			"expiry_time": client.ExpiryTime,
 			"reset":       client.Reset,
 			"validity_start": gorm.Expr(
-				"CASE WHEN ? <= 0 THEN 0 WHEN ? > expiry_time THEN ? ELSE validity_start END",
-				client.ExpiryTime, client.ExpiryTime, time.Now().UnixMilli(),
+				"CASE WHEN ? <= 0 THEN 0 WHEN ? > 0 THEN ? WHEN ? > expiry_time THEN ? ELSE validity_start END",
+				client.ExpiryTime, validityStart, validityStart, client.ExpiryTime, time.Now().UnixMilli(),
 			),
 		})
 	err := result.Error
@@ -2010,6 +2025,9 @@ func (s *InboundService) ResetClientTraffic(id int, clientEmail string) (bool, e
 	if err != nil {
 		return false, err
 	}
+	if traffic == nil || traffic.InboundId != id {
+		return false, gorm.ErrRecordNotFound
+	}
 
 	if !traffic.Enable {
 		inbound, err := s.GetInbound(id)
@@ -2022,6 +2040,10 @@ func (s *InboundService) ResetClientTraffic(id int, clientEmail string) (bool, e
 		}
 		for _, client := range clients {
 			if client.Email == clientEmail && client.Enable {
+				if p == nil {
+					needRestart = true
+					break
+				}
 				s.xrayApi.Init(p.GetAPIPort())
 				cipher := ""
 				if string(inbound.Protocol) == "shadowsocks" {

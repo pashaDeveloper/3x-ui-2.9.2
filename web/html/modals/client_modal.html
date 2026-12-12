@@ -10,8 +10,8 @@
             :style="{ marginBottom: '10px', display: 'block', textAlign: 'center' }">Account
             is (Expired|Traffic Ended) And Disabled</a-tag>
     </template>
-    <a-form-item v-if="clientModal.visible && !isEdit && clientPresets.length" label='{{ i18n "clientPresets.title" }}'>
-        <a-select :key="clientModal.openCount" :default-value="defaultPresetKey" @change="selectClientPreset">
+    <a-form-item v-if="clientModal.visible && !(clientStats && clientStats.sharedClientId) && clientPresets.length" label='{{ i18n "clientPresets.title" }}'>
+        <a-select :key="clientModal.openCount" :default-value="isEdit ? undefined : defaultPresetKey" @change="selectClientPreset">
             <a-select-option v-for="preset in clientPresets" :key="presetKey(preset)" :value="presetKey(preset)">
                 [[ preset.volumeGB ]] GB · [[ preset.days ]] {{ i18n "day" }}
             </a-select-option>
@@ -61,7 +61,7 @@
                 if (this.clients[index].expiryTime < 0) {
                     this.delayedStart = true;
                 }
-                this.oldClientId = this.getClientId(dbInbound.protocol, clients[index]);
+                this.oldClientId = this.getClientId(dbInbound.protocol, this.clients[index]);
             } else {
                 this.addClient(this.inbound, this.clients);
                 clientModalApp.applyClientPreset(clientModalApp.defaultClientPreset);
@@ -197,10 +197,11 @@
                     cancelText: '{{ i18n "cancel"}}',
                     onOk: async () => {
                         iconElement.disabled = true;
-                        const msg = await HttpUtil.postWithModal('/panel/api/inbounds/' + dbInboundId + '/resetClientTraffic/' + email);
+                        const msg = await HttpUtil.postWithModal('/panel/api/inbounds/' + dbInboundId + '/resetClientTraffic/' + encodeURIComponent(email));
                         if (msg.success) {
                             this.clientModal.clientStats.up = 0;
                             this.clientModal.clientStats.down = 0;
+                            await app.getDBInbounds();
                         }
                         iconElement.disabled = false;
                     },
