@@ -863,15 +863,14 @@
   .admin-report-badges span:nth-child(2) { background: #dcf8ec; color: #086345; }
   .admin-report-badges span:nth-child(3) { background: #ffe5e6; color: #a61d32; }
   .admin-report-badges b { min-width: 26px; padding: 2px 7px; border-radius: 18px; background: white; text-align: center; }
-  .admin-plan-report { max-height: 58vh; overflow: auto; border: 1px solid #879bb2; border-radius: 8px; }
-  .admin-plan-report table { width: 100%; min-width: 900px; border-spacing: 0; border-collapse: separate; font-variant-numeric: tabular-nums; }
-  .admin-plan-report th, .admin-plan-report td { padding: 14px 12px; text-align: center; border-inline-end: 1px solid #94a3b888; border-bottom: 1px solid #94a3b888; }
+  .admin-report-badges span:nth-child(n+4) { background: transparent; color: inherit; border: 1px solid #8886; }
+  .admin-report-badges span:nth-child(n+4) b { background: transparent; white-space: nowrap; }
+  .admin-plan-report { max-height: 58vh; overflow: auto; border: 1px solid #8886; border-radius: 6px; }
+  .admin-plan-report table { width: 100%; min-width: 640px; border-spacing: 0; border-collapse: separate; font-variant-numeric: tabular-nums; }
+  .admin-plan-report th, .admin-plan-report td { padding: 12px; text-align: center; border-inline-end: 1px solid #8885; border-bottom: 1px solid #8885; }
   .admin-plan-report tr > :last-child { border-inline-end: 0; }
-  .admin-plan-report thead th { position: sticky; top: 0; background: #203d60; color: white; font-weight: 600; }
-  .admin-plan-report tbody tr:nth-child(even) { background: #94a3b817; }
-  .admin-plan-report tbody tr:hover { background: #1890ff14; }
-  .admin-plan-report tfoot { font-weight: 700; background: #1890ff21; }
-  .admin-plan-report tfoot tr > * { border-top: 2px solid #6383a7; border-bottom: 0; }
+  .admin-plan-report thead th, .admin-plan-report tfoot { font-weight: 600; }
+  .admin-plan-report tfoot tr > * { border-bottom: 0; }
   .admin-plan-report bdi { white-space: nowrap; }
 </style>
 {{ template "page/body_end" .}}

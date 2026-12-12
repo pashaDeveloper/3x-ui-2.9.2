@@ -114,6 +114,8 @@
                         <span>{{ i18n "admins.currentClients" }} <b>[[ adminInfo.current ]]</b></span>
                         <span>{{ i18n "admins.onlineClients" }} <b>[[ adminInfo.online ]]</b></span>
                         <span>{{ i18n "admins.expiredClients" }} <b>[[ adminInfo.expired ]]</b></span>
+                        <span>{{ i18n "admins.reportDeletedClients" }} <b>[[ adminInfo.deleted ]]</b></span>
+                        <span>{{ i18n "admins.reportDeletedUsage" }} <b><bdi>[[ SizeFormatter.sizeFormat(adminInfo.deletedUsage) ]]</bdi></b></span>
                     </div>
                     <div class="admin-plan-report" tabindex="0">
                         <table>
@@ -125,8 +127,6 @@
                                     <th scope="col">{{ i18n "admins.reportNew" }}</th>
                                     <th scope="col">{{ i18n "admins.reportRenewed" }}</th>
                                     <th scope="col">{{ i18n "admins.reportPeriodTotal" }}</th>
-                                    <th scope="col">{{ i18n "admins.reportDeletedClients" }}</th>
-                                    <th scope="col">{{ i18n "admins.reportDeletedUsage" }}</th>
                                 </tr>
                             </thead>
                             <tbody>
@@ -140,20 +140,16 @@
                                     <td>[[ group.new ]]</td>
                                     <td>[[ group.renewed ]]</td>
                                     <td><strong>[[ group.new + group.renewed ]]</strong></td>
-                                    <td>[[ group.deleted ]]</td>
-                                    <td><bdi>[[ SizeFormatter.sizeFormat(group.deletedUsage) ]]</bdi></td>
                                 </tr>
                             </tbody>
                             <tfoot>
                                 <tr>
                                     <th scope="row">{{ i18n "admins.reportPeriodTotal" }}</th>
-                                    <td>?</td>
+                                    <td>&mdash;</td>
                                     <td>[[ adminInfo.current ]]</td>
                                     <td>[[ adminInfo.admin.periodClients ]]</td>
                                     <td>[[ adminInfo.renewed ]]</td>
                                     <td>[[ adminInfo.periodTotal ]]</td>
-                                    <td>[[ adminInfo.deleted ]]</td>
-                                    <td><bdi>[[ SizeFormatter.sizeFormat(adminInfo.deletedUsage) ]]</bdi></td>
                                 </tr>
                             </tfoot>
                         </table>
