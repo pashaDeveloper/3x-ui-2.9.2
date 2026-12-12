@@ -1,3 +1,16 @@
+{{define "modals/clientPackageSelector"}}
+    <a-form-item v-if="clientModal.visible && (isEdit || clientPresets.length)" label='{{ i18n "clientPresets.title" }}'>
+        <a-select :key="clientModal.openCount" style="width:100%" :disabled="!clientPresets.length"
+            :default-value="isEdit ? currentPresetKey : defaultPresetKey"
+            :placeholder="clientPresets.length ? '{{ i18n "clientPresets.title" }}' : '{{ i18n "noData" }}'"
+            @change="selectClientPreset">
+            <a-select-option v-for="preset in clientPresets" :key="presetKey(preset)" :value="presetKey(preset)">
+                [[ preset.volumeGB ]] GB · [[ preset.days ]] {{ i18n "day" }}
+            </a-select-option>
+        </a-select>
+    </a-form-item>
+    {{ if .preset_client_limits }}<a-alert v-if="!clientPresets.length" type="warning" show-icon message='{{ i18n "admins.noClientPresets" }}'></a-alert>{{ end }}
+{{end}}
 {{define "modals/clientsModal"}}
 <a-modal id="client-modal" v-model="clientModal.visible"
     :title="clientModal.title" @ok="clientModal.ok"
@@ -10,14 +23,7 @@
             :style="{ marginBottom: '10px', display: 'block', textAlign: 'center' }">Account
             is (Expired|Traffic Ended) And Disabled</a-tag>
     </template>
-    <a-form-item v-if="clientModal.visible && clientPresets.length" label='{{ i18n "clientPresets.title" }}'>
-        <a-select :key="clientModal.openCount" :default-value="isEdit ? undefined : defaultPresetKey" @change="selectClientPreset">
-            <a-select-option v-for="preset in clientPresets" :key="presetKey(preset)" :value="presetKey(preset)">
-                [[ preset.volumeGB ]] GB · [[ preset.days ]] {{ i18n "day" }}
-            </a-select-option>
-        </a-select>
-    </a-form-item>
-    {{ if .preset_client_limits }}<a-alert v-if="!clientPresets.length" type="warning" show-icon message='{{ i18n "admins.noClientPresets" }}'></a-alert>{{ end }}
+    <template v-if="!isEdit">{{template "modals/clientPackageSelector" .}}</template>
     {{template "form/client" .}}
 </a-modal>
 <script>
@@ -106,6 +112,17 @@
             },
             defaultPresetKey() {
                 return this.defaultClientPreset ? this.presetKey(this.defaultClientPreset) : undefined;
+            },
+            currentPresetKey() {
+                if (!this.isEdit || !this.client) return undefined;
+                const stats = this.clientStats;
+                const total = stats?.total ?? this.client.totalGB;
+                const expiry = stats?.expiryTime ?? this.client.expiryTime;
+                const start = stats?.validityStart || this.client.created_at;
+                const days = expiry < 0 ? Math.ceil(-expiry / 86400000)
+                    : start > 0 && expiry > start ? Math.round((expiry - start) / 86400000) : 0;
+                const preset = this.clientPresets.find(p => p.volumeGB * 1073741824 === total && p.days === days);
+                return preset ? this.presetKey(preset) : undefined;
             },
         },
         data: {

@@ -181,6 +181,9 @@
       >
     </a-select>
   </a-form-item>
+  {{if .}}
+  <template v-if="isEdit">{{template "modals/clientPackageSelector" .}}</template>
+  {{end}}
   <a-form-item>
     <template slot="label">
       <a-tooltip>
