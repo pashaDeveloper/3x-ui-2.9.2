@@ -411,6 +411,15 @@ func TestDelegatedAdminsAreIsolated(t *testing.T) {
 		!strings.Contains(w.Body.String(), `"bytes":32212254720,"days":30`) {
 		t.Fatal("administrator quota or activity summary is incorrect: ", w.Body.String())
 	}
+	if !strings.Contains(w.Body.String(), `"expired":0`) {
+		t.Fatal("disabled client counted as expired", w.Body.String())
+	}
+	check(db.Model(&inactive).Update("expiry_time", time.Now().UnixMilli()-1000).Error)
+	w = request("GET", wizardPath+"/info", "", rootCookie)
+	if !strings.Contains(w.Body.String(), `"expired":1`) {
+		t.Fatal("missing expired client", w.Body.String())
+	}
+	check(db.Model(&inactive).Update("expiry_time", 0).Error)
 	start := time.Now().UnixMilli()
 	shared := model.SharedClient{ID: "report-plan", OwnerID: wizardAdmin.Id, Name: "shared",
 		Total: 7 << 30, CreatedAt: start, ExpiryTime: start + 14*86400000}

@@ -101,7 +101,7 @@
                 </template>
             </a-table-column>
         </a-table>
-        <a-modal :width="1000" :visible="!!adminInfoTarget" title='{{ i18n "admins.info" }}' :footer="null" @cancel="adminInfoTarget = null">
+        <a-modal width="96vw" wrap-class-name="admin-report-dialog" :visible="!!adminInfoTarget" title='{{ i18n "admins.info" }}' :footer="null" @cancel="adminInfoTarget = null">
             <a-spin :spinning="adminInfoLoading">
                 <div v-if="adminInfo">
                     <a-space wrap style="margin-bottom:12px">
@@ -110,6 +110,11 @@
                             {{ i18n "admins.periodStart" }} · [[ IntlUtil.formatDate(adminInfo.admin.periodStartedAt) ]]
                         </a-tag>
                     </a-space>
+                    <div class="admin-report-badges">
+                        <span>{{ i18n "admins.currentClients" }} <b>[[ adminInfo.current ]]</b></span>
+                        <span>{{ i18n "admins.onlineClients" }} <b>[[ adminInfo.online ]]</b></span>
+                        <span>{{ i18n "admins.expiredClients" }} <b>[[ adminInfo.expired ]]</b></span>
+                    </div>
                     <div class="admin-plan-report" tabindex="0">
                         <table>
                             <thead>
@@ -141,7 +146,8 @@
                             </tbody>
                             <tfoot>
                                 <tr>
-                                    <th scope="row" colspan="2">{{ i18n "admins.reportPeriodTotal" }}</th>
+                                    <th scope="row">{{ i18n "admins.reportPeriodTotal" }}</th>
+                                    <td>?</td>
                                     <td>[[ adminInfo.current ]]</td>
                                     <td>[[ adminInfo.admin.periodClients ]]</td>
                                     <td>[[ adminInfo.renewed ]]</td>
@@ -213,14 +219,4 @@
         </a-setting-list-item>
     </a-collapse-panel>
 </a-collapse>
-<style>
-    .admin-plan-report { max-height: 60vh; overflow: auto; border: 1px solid #8885; border-radius: 8px; }
-    .admin-plan-report table { width: 100%; min-width: 760px; border-spacing: 0; border-collapse: separate; font-variant-numeric: tabular-nums; }
-    .admin-plan-report th, .admin-plan-report td { padding: 11px 9px; text-align: center; border-bottom: 1px solid #8883; }
-    .admin-plan-report thead th { position: sticky; top: 0; background: #294664; color: white; }
-    .admin-plan-report tbody tr:nth-child(even) { background: #8881; }
-    .admin-plan-report tbody tr:hover, .admin-plan-report tfoot { background: #1890ff18; }
-    .admin-plan-report tfoot { font-weight: 600; }
-    .admin-plan-report bdi { white-space: nowrap; }
-</style>
 {{end}}

@@ -1043,8 +1043,6 @@
 {{template "modals/qrcodeModal" .}}
 {{template "modals/textModal"}}
 {{template "modals/inboundInfoModal"}}
-{{template "modals/clientsModal" .}}
-{{template "modals/clientsBulkModal" .}}
 <script>
   const columns = [{
     title: "ID",
@@ -2557,6 +2555,9 @@
     },
   });
 </script>
+{{/* Client dialogs read app.clientPresets during their initial Vue render. */}}
+{{template "modals/clientsModal" .}}
+{{template "modals/clientsBulkModal" .}}
 <style>
   .client-row-usage {
     font-size: 12px;

@@ -878,6 +878,7 @@ add = "Add package"
 
 [admins]
 onlineClients = "Online clients"
+expiredClients = "Expired clients"
 info = "Administrator information"
 activeClients = "Active clients"
 inactiveClients = "Inactive clients"
