@@ -967,11 +967,13 @@ func (s *InboundService) updateInboundClient(data *model.Inbound, clientId strin
 	if err != nil {
 		return false, err
 	}
+	planBytes, planDays := clients[0].TotalGB, (clients[0].ExpiryTime-validityStart)/86400000
 	if account != nil {
 		if validityStart > 0 {
-			return false, common.NewError("The plan belongs to the shared account")
+			account.Total, account.ExpiryTime = clients[0].TotalGB, clients[0].ExpiryTime
+			account.ValidityStart = validityStart
 		}
-		if clients[0].Enable && sharedAccountDepleted(account) {
+		if validityStart == 0 && clients[0].Enable && sharedAccountDepleted(account) {
 			return false, common.NewError("The shared account has reached its quota or expiry")
 		}
 		clients[0].SubID, clients[0].TotalGB, clients[0].ExpiryTime, clients[0].Reset = account.ID, 0, 0, 0
@@ -1048,6 +1050,35 @@ func (s *InboundService) updateInboundClient(data *model.Inbound, clientId strin
 		}
 	}()
 
+	if validityStart > 0 {
+		// Compare against the old plan before updating either the account or its connection.
+		err = tx.Exec(`INSERT INTO admin_plan_report (admin_id, period_started_at, bytes, days, renewed)
+			SELECT p.admin_id, u.period_started_at, ?, ?, 1
+			FROM client_traffics c JOIN admin_client_plans p ON p.id = c.id
+			JOIN users u ON u.id = p.admin_id
+			WHERE c.inbound_id = ? AND c.email = ? AND (p.bytes <> ? OR p.days <> ?)
+			ON CONFLICT (admin_id, period_started_at, bytes, days)
+			DO UPDATE SET renewed = renewed + 1`,
+			planBytes, planDays, oldInbound.Id, oldEmail, planBytes, planDays).Error
+		if err != nil {
+			return false, err
+		}
+	}
+
+	if account != nil && validityStart > 0 {
+		err = tx.Model(account).Updates(map[string]any{
+			"total": account.Total, "expiry_time": account.ExpiryTime, "validity_start": validityStart,
+		}).Error
+		if err != nil {
+			return false, err
+		}
+		err = tx.Model(&xray.ClientTraffic{}).Where("shared_client_id = ?", account.ID).
+			Update("enable", !sharedAccountDepleted(account)).Error
+		if err != nil {
+			return false, err
+		}
+	}
+
 	if len(clients[0].Email) > 0 {
 		if len(oldEmail) > 0 {
 			err = s.updateClientStat(tx, oldEmail, &clients[0], validityStart)
@@ -1113,7 +1144,7 @@ func (s *InboundService) updateInboundClient(data *model.Inbound, clientId strin
 		needRestart = true
 	}
 	err = tx.Save(oldInbound).Error
-	return needRestart, err
+	return needRestart || (account != nil && validityStart > 0), err
 }
 
 func (s *InboundService) AddTraffic(inboundTraffics []*xray.Traffic, clientTraffics []*xray.ClientTraffic) (err error, restart bool) {
@@ -2027,6 +2058,22 @@ func (s *InboundService) ResetClientTraffic(id int, clientEmail string) (bool, e
 	}
 	if traffic == nil || traffic.InboundId != id {
 		return false, gorm.ErrRecordNotFound
+	}
+
+	if traffic.SharedClientID != "" {
+		err = database.GetDB().Transaction(func(tx *gorm.DB) error {
+			var account model.SharedClient
+			if err := tx.Where("id = ?", traffic.SharedClientID).First(&account).Error; err != nil {
+				return err
+			}
+			account.Up, account.Down = 0, 0
+			if err := tx.Model(&account).Updates(map[string]any{"up": 0, "down": 0}).Error; err != nil {
+				return err
+			}
+			return tx.Model(&xray.ClientTraffic{}).Where("shared_client_id = ?", account.ID).
+				Updates(map[string]any{"up": 0, "down": 0, "enable": !sharedAccountDepleted(&account)}).Error
+		})
+		return err == nil, err
 	}
 
 	if !traffic.Enable {

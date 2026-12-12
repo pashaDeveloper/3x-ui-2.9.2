@@ -1906,12 +1906,12 @@
           id: dbInboundId,
           settings: '{"clients": [' + client.toString() + ']}',
         };
-        {{ if .preset_client_limits }}
-        if (modal?.selectedPreset) {
+        const preset = modal?.selectedPreset;
+        if (preset && ({{ if .preset_client_limits }}true{{ else }}modal.clientStats?.sharedClientId ||
+            (client.totalGB === preset.totalGB && client.expiryTime === preset.expiryTime){{ end }})) {
           data.packageGB = modal.selectedPreset.volumeGB;
           data.packageDays = modal.selectedPreset.days;
         }
-        {{ end }}
         await this.submit(`/panel/api/inbounds/updateClient/${encodeURIComponent(clientId)}`, data, modal);
       },
       resetTraffic(dbInboundId) {

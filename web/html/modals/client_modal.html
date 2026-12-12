@@ -10,14 +10,14 @@
             :style="{ marginBottom: '10px', display: 'block', textAlign: 'center' }">Account
             is (Expired|Traffic Ended) And Disabled</a-tag>
     </template>
-    <a-form-item v-if="clientModal.visible && !(clientStats && clientStats.sharedClientId) && clientPresets.length" label='{{ i18n "clientPresets.title" }}'>
+    <a-form-item v-if="clientModal.visible && clientPresets.length" label='{{ i18n "clientPresets.title" }}'>
         <a-select :key="clientModal.openCount" :default-value="isEdit ? undefined : defaultPresetKey" @change="selectClientPreset">
             <a-select-option v-for="preset in clientPresets" :key="presetKey(preset)" :value="presetKey(preset)">
                 [[ preset.volumeGB ]] GB · [[ preset.days ]] {{ i18n "day" }}
             </a-select-option>
         </a-select>
     </a-form-item>
-    {{ if .preset_client_limits }}<a-alert v-if="!isEdit && !clientPresets.length" type="warning" show-icon message='{{ i18n "admins.noClientPresets" }}'></a-alert>{{ end }}
+    {{ if .preset_client_limits }}<a-alert v-if="!clientPresets.length" type="warning" show-icon message='{{ i18n "admins.noClientPresets" }}'></a-alert>{{ end }}
     {{template "form/client" .}}
 </a-modal>
 <script>
@@ -25,7 +25,7 @@
     const clientModal = {
         visible: false,
         openCount: 0,
-        {{ if .preset_client_limits }}selectedPreset: null,{{ end }}
+        selectedPreset: null,
         confirmLoading: false,
         title: '',
         okText: '',
@@ -47,7 +47,7 @@
         },
         show({ title = '', okText = '{{ i18n "sure" }}', index = null, dbInbound = null, confirm = () => { }, isEdit = false }) {
             this.openCount++;
-            {{ if .preset_client_limits }}this.selectedPreset = null;{{ end }}
+            this.selectedPreset = null;
             this.visible = true;
             this.title = title;
             this.okText = okText;
@@ -156,10 +156,10 @@
             },
             applyClientPreset(preset) {
                 if (!preset || !this.client) return;
-                {{ if .preset_client_limits }}clientModal.selectedPreset = preset;{{ end }}
                 this.clientModal.delayedStart = false;
                 this.client._totalGB = preset.volumeGB;
                 this.client._expiryTime = moment().add(preset.days, 'days');
+                clientModal.selectedPreset = { ...preset, expiryTime: this.client.expiryTime, totalGB: this.client.totalGB };
             },
             async getDBClientIps(email) {
                 const msg = await HttpUtil.post(`/panel/api/inbounds/clientIps/${email}`);

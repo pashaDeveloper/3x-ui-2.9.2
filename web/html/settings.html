@@ -405,10 +405,12 @@
           const msg = await HttpUtil.get('/panel/api/admins/' + admin.id + '/info');
           if (this.adminInfoTarget === admin && msg.success) {
             const info = msg.obj;
+            const renewed = info.volumeGroups.reduce((sum, group) => sum + group.renewed, 0);
             this.adminInfo = {
               ...info,
               current: info.volumeGroups.reduce((sum, group) => sum + group.count, 0),
-              periodTotal: info.admin.periodClients + info.volumeGroups.reduce((sum, group) => sum + group.renewed, 0),
+              renewed,
+              periodTotal: info.admin.periodClients + renewed,
               deleted: info.volumeGroups.reduce((sum, group) => sum + group.deleted, 0),
               deletedUsage: info.volumeGroups.reduce((sum, group) => sum + group.deletedUsage, 0),
             };

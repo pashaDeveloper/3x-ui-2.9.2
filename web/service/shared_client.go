@@ -81,7 +81,7 @@ func applySharedClientUsage(db *gorm.DB, inbounds []*model.Inbound) error {
 				stat.Up, stat.Down, stat.Total = account.Up, account.Down, account.Total
 				stat.AllTimeUp, stat.AllTimeDown = account.Up, account.Down
 				stat.AllTime = account.Up + account.Down
-				stat.ExpiryTime, stat.ValidityStart = account.ExpiryTime, account.CreatedAt
+				stat.ExpiryTime, stat.ValidityStart = account.ExpiryTime, max(account.CreatedAt, account.ValidityStart)
 			}
 		}
 	}

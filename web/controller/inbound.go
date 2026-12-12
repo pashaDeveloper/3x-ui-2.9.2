@@ -392,7 +392,7 @@ func (a *InboundController) updateInboundClient(c *gin.Context) {
 
 	inbound := &form.Inbound
 	var plan *service.ClientPreset
-	if session.GetLoginUser(c).UsesClientPresets() {
+	if session.GetLoginUser(c).UsesClientPresets() || form.PackageGB != nil || form.PackageDays != nil {
 		switch {
 		case form.PackageGB == nil && form.PackageDays == nil:
 			err = a.preserveClientLimits(inbound, clientId)

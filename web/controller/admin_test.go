@@ -37,6 +37,7 @@ func (s adminTestServer) GetWSHub() any           { return nil }
 func TestDelegatedAdminsAreIsolated(t *testing.T) {
 	t.Setenv("XUI_LOG_FOLDER", t.TempDir())
 	logger.InitLogger(logging.ERROR)
+	t.Cleanup(logger.CloseLogger)
 	global.SetWebServer(adminTestServer{scheduler: cron.New()})
 	t.Cleanup(func() { global.SetWebServer(nil) })
 	gin.SetMode(gin.TestMode)
@@ -423,6 +424,43 @@ func TestDelegatedAdminsAreIsolated(t *testing.T) {
 		strings.Contains(w.Body.String(), `"bytes":0`) {
 		t.Fatal("administrator report did not use the shared account plan: ", w.Body.String())
 	}
+	check(db.Model(&xray.ClientTraffic{}).Where("email = ?", "wizard@example").Update("shared_client_id", shared.ID).Error)
+	check(db.Model(&shared).Updates(map[string]any{"up": 100, "down": 200, "total": 300}).Error)
+	check(db.Model(&sharedConnection).Updates(map[string]any{"up": 100, "enable": false}).Error)
+	sharedReset := fmt.Sprintf("/panel/api/inbounds/%d/resetClientTraffic/wizard%%40example", added.Id)
+	w = request("POST", sharedReset, "", oneCookie)
+	if strings.Contains(w.Body.String(), `"success":true`) {
+		t.Fatal("another admin reset the account")
+	}
+	editClient.Set("packageGB", "30")
+	editClient.Set("packageDays", "30")
+	w = request("POST", updateWizardClient, editClient.Encode(), wizardCookie)
+	check(db.First(&shared).Error)
+	if !strings.Contains(w.Body.String(), `"success":true`) || shared.Total != 30<<30 ||
+		shared.ExpiryTime-shared.ValidityStart != 30*86400000 || shared.Up+shared.Down != 300 {
+		t.Fatalf("shared plan edit failed: %+v %s", shared, w.Body.String())
+	}
+	checkPlanRenewals := func(gb, days, want int64) {
+		t.Helper()
+		var count int64
+		check(db.Raw(`SELECT COALESCE(SUM(r.renewed), 0) FROM admin_plan_report r
+			JOIN users u ON u.id = r.admin_id AND u.period_started_at = r.period_started_at
+			WHERE r.admin_id = ? AND r.bytes = ? AND r.days = ?`, wizardAdmin.Id, gb<<30, days).Scan(&count).Error)
+		if count != want {
+			t.Fatalf("%d GB / %d days: got %d renewals, want %d", gb, days, count, want)
+		}
+	}
+	checkPlanRenewals(30, 30, 1)
+	checkPlanRenewals(7, 14, 0)
+	expiry := shared.ExpiryTime
+	w = request("POST", sharedReset, "", wizardCookie)
+	check(db.First(&shared).Error)
+	check(db.First(&sharedConnection).Error)
+	if !strings.Contains(w.Body.String(), `"success":true`) || shared.Up+shared.Down != 0 ||
+		shared.ExpiryTime != expiry || sharedConnection.Up != 0 || !sharedConnection.Enable {
+		t.Fatalf("shared reset failed: %+v %+v %s", shared, sharedConnection, w.Body.String())
+	}
+	check(db.Model(&xray.ClientTraffic{}).Where("email = ?", "wizard@example").Update("shared_client_id", "").Error)
 	check(db.Delete(&sharedConnection).Error)
 	check(db.Delete(&shared).Error)
 	w = request("POST", wizardPath+"/reset", "", rootCookie)
@@ -456,6 +494,13 @@ func TestDelegatedAdminsAreIsolated(t *testing.T) {
 	if !strings.Contains(w.Body.String(), `"success":true`) {
 		t.Fatal("configured client plan could not be applied: ", w.Body.String())
 	}
+	checkPlanRenewals(7, 14, 1)
+	checkPlanRenewals(30, 30, 0)
+	w = request("POST", updateWizardClient, editClient.Encode(), wizardCookie)
+	if !strings.Contains(w.Body.String(), `"success":true`) {
+		t.Fatal(w.Body.String())
+	}
+	checkPlanRenewals(7, 14, 1)
 	inbounds := &service.InboundService{}
 	traffic, updatedClient, err := inbounds.GetClientByEmail("wizard@example")
 	check(err)
