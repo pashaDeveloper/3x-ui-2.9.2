@@ -124,6 +124,14 @@ func (a *InboundController) getInbounds(c *gin.Context) {
 		jsonMsg(c, I18nWeb(c, "pages.inbounds.toasts.obtain"), err)
 		return
 	}
+	if user.IsSuperuser {
+		for _, inbound := range inbounds {
+			if err := service.SetClientVisibility(inbound, *user); err != nil {
+				jsonMsg(c, I18nWeb(c, "pages.inbounds.toasts.obtain"), err)
+				return
+			}
+		}
+	}
 	jsonObj(c, inbounds, nil)
 }
 

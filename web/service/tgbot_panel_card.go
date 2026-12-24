@@ -80,17 +80,11 @@ func (t *Tgbot) handlePanelClientCardAction(chatID int64, id int, action string)
 		subscription, config, suffix := t.panelClientConfig(inbound, traffic)
 		switch {
 		case action == "sub":
-			if subscription != "" && utf8.RuneCountInString(subscription) <= 1024 {
-				if qr, err := panelNamedQR(subscription, "", "Subscription"); err == nil {
-					if err := sendPanelQRPhoto(chatID, qr, "<code>"+html.EscapeString(subscription)+"</code>", nil); err == nil {
-						return
-					}
-				}
+			if subscription == "" {
+				t.SendMsgToTgbot(chatID, "لینک اشتراک در دسترس نیست. فعال بودن اشتراک، آدرس عمومی و شناسه اشتراک کاربر را بررسی کنید.")
+				return
 			}
-			t.sendPanelConfigText(chatID, name, subscription, ".txt")
-			if subscription != "" {
-				t.sendPanelNamedQR(chatID, "", "Subscription", "subscription", subscription)
-			}
+			t.SendMsgToTgbot(chatID, html.EscapeString(subscription))
 		case config == "":
 			t.SendMsgToTgbot(chatID, "کانفیگ کاربر در دسترس نیست.")
 		case action == "copy":
@@ -227,15 +221,7 @@ func (t *Tgbot) editPanelClientCard(inbound *model.Inbound, traffic xray.ClientT
 		if numberErr != nil || number <= 0 || number > int64(traffic.DebtPeriods) {
 			return errors.New("invalid number of paid periods")
 		}
-		if traffic.SharedClientID == "" {
-			return t.inboundService.SettleClientDebt(inbound.Id, traffic.Email, traffic.DebtPeriods, int(number))
-		}
-		result := database.GetDB().Model(&traffic).Where("debt_periods = ?", traffic.DebtPeriods).
-			Update("debt_periods", traffic.DebtPeriods-int(number))
-		if result.Error == nil && result.RowsAffected != 1 {
-			return ErrClientDebtChanged
-		}
-		return result.Error
+		return t.inboundService.SettleClientDebt(inbound.Id, traffic.Email, traffic.DebtPeriods, int(number))
 	}
 
 	if traffic.SharedClientID != "" && (inbound.Protocol == model.WireGuard ||
@@ -424,13 +410,7 @@ func (t *Tgbot) editPanelSharedClient(inbound *model.Inbound, traffic xray.Clien
 			}).Error; err != nil {
 				return err
 			}
-			if err := tx.Model(&xray.ClientTraffic{}).Where("shared_client_id = ?", account.ID).
-				Updates(map[string]any{"up": 0, "down": 0}).Error; err != nil {
-				return err
-			}
-			return tx.Model(&traffic).Updates(map[string]any{
-				"validity_start": start, "debt_periods": gorm.Expr("debt_periods + 1"),
-			}).Error
+			return renewSharedConnections(tx, traffic, start)
 		}
 		return errors.New("unknown client action")
 	})

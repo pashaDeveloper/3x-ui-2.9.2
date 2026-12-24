@@ -2537,7 +2537,45 @@ func (t *Tgbot) buildSubscriptionURLs(email string) (string, string, error) {
 		return "", "", errors.New("client not found")
 	}
 	subURL, subJsonURL := t.buildSubscriptionURLsForID(client.SubID)
+	if subURL == "" || client.SubID == "" {
+		return "", "", errors.New("subscription address unavailable")
+	}
 	return subURL, subJsonURL, nil
+}
+
+func publicSubscriptionIP(addresses ...string) string {
+	for _, address := range addresses {
+		ip := net.ParseIP(address)
+		if ip != nil && ip.IsGlobalUnicast() && !ip.IsPrivate() {
+			return ip.String()
+		}
+	}
+	return ""
+}
+
+func subscriptionHost(domain, panelDomain, publicIP string) string {
+	for _, value := range []string{domain, panelDomain} {
+		host := strings.Trim(strings.TrimSpace(value), "[]")
+		if net.ParseIP(host) != nil || (strings.Contains(host, ".") && !strings.ContainsAny(host, "/: \t")) {
+			return host
+		}
+	}
+	if ip := publicSubscriptionIP(publicIP); ip != "" {
+		return ip
+	}
+	addrs, _ := net.InterfaceAddrs()
+	var ipv6 string
+	for _, addr := range addrs {
+		ip, _, err := net.ParseCIDR(addr.String())
+		if err != nil || publicSubscriptionIP(ip.String()) == "" {
+			continue
+		}
+		if ip.To4() != nil {
+			return ip.String()
+		}
+		ipv6 = ip.String()
+	}
+	return ipv6
 }
 
 func (t *Tgbot) buildSubscriptionURLsForID(subID string) (string, string) {
@@ -2557,16 +2595,10 @@ func (t *Tgbot) buildSubscriptionURLsForID(subID string) (string, string) {
 		scheme = "https"
 	}
 
-	// Fallbacks
-	if subDomain == "" {
-		// try panel domain, otherwise OS hostname
-		if d, err := t.settingService.GetWebDomain(); err == nil && d != "" {
-			subDomain = d
-		} else if hostname != "" {
-			subDomain = hostname
-		} else {
-			subDomain = "localhost"
-		}
+	if subURI == "" || (subJsonEnable && subJsonURI == "") {
+		panelDomain, _ := t.settingService.GetWebDomain()
+		publicIP, _ := serverPublicIP.Load().(string)
+		subDomain = subscriptionHost(subDomain, panelDomain, publicIP)
 	}
 
 	host := subDomain
@@ -2599,7 +2631,7 @@ func (t *Tgbot) buildSubscriptionURLsForID(subID string) (string, string) {
 			subURI = subURI + "/"
 		}
 		subURL = fmt.Sprintf("%s%s", subURI, subID)
-	} else {
+	} else if subDomain != "" {
 		subURL = fmt.Sprintf("%s://%s%s%s", scheme, host, subPath, subID)
 	}
 
@@ -2608,8 +2640,7 @@ func (t *Tgbot) buildSubscriptionURLsForID(subID string) (string, string) {
 			subJsonURI = subJsonURI + "/"
 		}
 		subJsonURL = fmt.Sprintf("%s%s", subJsonURI, subID)
-	} else {
-
+	} else if subDomain != "" {
 		subJsonURL = fmt.Sprintf("%s://%s%s%s", scheme, host, subJsonPath, subID)
 	}
 

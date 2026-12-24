@@ -84,4 +84,31 @@ func TestSharedClientQuotaAcrossProtocols(t *testing.T) {
 	if err := db.Model(&xray.ClientTraffic{}).Where("enable = ?", true).Count(&count).Error; err != nil || count != 0 {
 		t.Fatalf("quota depletion did not disable both connections: count=%d err=%v", count, err)
 	}
+	for _, row := range stats {
+		if row.DebtPeriods != 1 {
+			t.Fatalf("initial debt = %d", row.DebtPeriods)
+		}
+	}
+	start := info.Account.CreatedAt
+	if err := inboundsService.RenewClient(stats[0].InboundId, stats[0].Email, start); err != nil {
+		t.Fatal(err)
+	}
+	if err := inboundsService.RenewClient(stats[1].InboundId, stats[1].Email, start); err != ErrClientDebtChanged {
+		t.Fatalf("duplicate renewal: %v", err)
+	}
+	var renewed model.SharedClient
+	if err := db.First(&renewed, "id = ?", stats[0].SharedClientID).Error; err != nil ||
+		renewed.Up+renewed.Down != 0 || renewed.Total != 30<<30 || renewed.ExpiryTime-renewed.ValidityStart != 20*86400000 {
+		t.Fatalf("unexpected renewed plan: %+v, %v", renewed, err)
+	}
+	for owed := 2; owed >= 0; owed-- {
+		if err := db.Model(&xray.ClientTraffic{}).Where("enable = ? AND debt_periods = ?", true, owed).Count(&count).Error; err != nil || count != 2 {
+			t.Fatalf("expected both connections to show %d, count=%d err=%v", owed, count, err)
+		}
+		if owed > 0 {
+			if err := inboundsService.SettleClientDebt(stats[1].InboundId, stats[1].Email, owed, 1); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
 }

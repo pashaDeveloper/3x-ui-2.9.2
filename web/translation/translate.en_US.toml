@@ -242,6 +242,7 @@
 "deleteClient" = "Delete Client"
 "deleteClientContent" = "Are you sure you want to delete client?"
 "resetTrafficContent" = "Are you sure you want to reset traffic?"
+"resetSharedTrafficContent" = "Reset traffic for this shared account across all linked ports?"
 "copyLink" = "Copy URL"
 "address" = "Address"
 "network" = "Network"

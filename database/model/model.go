@@ -102,6 +102,7 @@ func (u User) UsesClientPresets() bool {
 
 // Inbound represents an Xray inbound configuration with traffic statistics and settings.
 type Inbound struct {
+	ClientVisibility     map[string]bool      `json:"clientVisibility,omitempty" gorm:"-"`
 	OwnerName            string               `json:"ownerName" gorm:"-"`
 	Id                   int                  `json:"id" form:"id" gorm:"primaryKey;autoIncrement"`                                                    // Unique identifier
 	UserId               int                  `json:"-"`                                                                                               // Associated user ID

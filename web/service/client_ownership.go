@@ -104,6 +104,29 @@ func FilterInboundClients(inbound *model.Inbound, admin model.User) (bool, error
 	return hidden, nil
 }
 
+// SetClientVisibility keeps the complete settings available for port edits.
+func SetClientVisibility(inbound *model.Inbound, admin model.User) error {
+	visible := map[string]bool{"default": inbound.UserId == admin.Id}
+	for _, stat := range inbound.ClientStats {
+		visible["email:"+strings.ToLower(stat.Email)] = inbound.ClientOwnerID(stat) == admin.Id
+	}
+	if inbound.Protocol == model.WireGuard {
+		var settings struct{ Peers []WireGuardPeer }
+		if err := json.Unmarshal([]byte(inbound.Settings), &settings); err != nil {
+			return err
+		}
+		peers, err := visibleWireGuardPeers(*inbound, admin, settings.Peers)
+		if err != nil {
+			return err
+		}
+		for _, peer := range peers {
+			visible["peer:"+peer.PublicKey] = true
+		}
+	}
+	inbound.ClientVisibility = visible
+	return nil
+}
+
 func visibleWireGuardPeers(inbound model.Inbound, admin model.User, peers []WireGuardPeer) ([]WireGuardPeer, error) {
 	ids := make([]string, 0, len(peers))
 	for _, peer := range peers {

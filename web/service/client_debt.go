@@ -18,8 +18,16 @@ var ErrClientDebtChanged = errors.New("client renewal or debt balance changed")
 func (s *InboundService) RenewClient(inboundID int, email string, expectedStart int64) error {
 	return database.GetDB().Transaction(func(tx *gorm.DB) error {
 		var traffic xray.ClientTraffic
-		if err := tx.Where("inbound_id = ? AND email = ? AND COALESCE(shared_client_id, '') = ''", inboundID, email).First(&traffic).Error; err != nil {
+		if err := tx.Where("inbound_id = ? AND email = ?", inboundID, email).First(&traffic).Error; err != nil {
 			return err
+		}
+		var account model.SharedClient
+		if traffic.SharedClientID != "" {
+			if err := tx.First(&account, "id = ?", traffic.SharedClientID).Error; err != nil {
+				return err
+			}
+			traffic.ValidityStart = max(account.CreatedAt, account.ValidityStart)
+			traffic.ExpiryTime = account.ExpiryTime
 		}
 		if traffic.ValidityStart != expectedStart {
 			return ErrClientDebtChanged
@@ -28,11 +36,29 @@ func (s *InboundService) RenewClient(inboundID int, email string, expectedStart 
 		period := int64(30 * 86400000)
 		if traffic.ValidityStart > 0 && traffic.ExpiryTime > traffic.ValidityStart {
 			period = traffic.ExpiryTime - traffic.ValidityStart
+		} else if traffic.ExpiryTime < 0 && traffic.ExpiryTime != math.MinInt64 {
+			period = -traffic.ExpiryTime
+		} else if traffic.SharedClientID != "" && traffic.ExpiryTime == 0 {
+			period = 0
 		}
 		if period > math.MaxInt64-start {
 			return errors.New("invalid renewal period")
 		}
 		expiry := start + period
+		if period == 0 {
+			expiry = 0
+		}
+		if traffic.SharedClientID != "" {
+			result := tx.Model(&account).Where("validity_start = ?", account.ValidityStart).
+				Updates(map[string]any{"validity_start": start, "expiry_time": expiry, "up": 0, "down": 0})
+			if result.Error != nil {
+				return result.Error
+			}
+			if result.RowsAffected != 1 {
+				return ErrClientDebtChanged
+			}
+			return renewSharedConnections(tx, traffic, start)
+		}
 
 		var inbound model.Inbound
 		if err := tx.Select("id", "settings").First(&inbound, inboundID).Error; err != nil {
@@ -58,14 +84,15 @@ func (s *InboundService) RenewClient(inboundID int, email string, expectedStart 
 			if err != nil {
 				return err
 			}
-			result := tx.Model(&traffic).Where("validity_start = ?", expectedStart).Updates(map[string]any{
+			updates := map[string]any{
 				"validity_start": start,
 				"expiry_time":    expiry,
 				"up":             0,
 				"down":           0,
 				"enable":         true,
-				"debt_periods":   gorm.Expr("debt_periods + 1"),
-			})
+			}
+			updates["debt_periods"] = gorm.Expr("debt_periods + 1")
+			result := tx.Model(&traffic).Where("validity_start = ?", expectedStart).Updates(updates)
 			if result.Error != nil {
 				return result.Error
 			}
@@ -82,14 +109,38 @@ func (s *InboundService) SettleClientDebt(inboundID int, email string, owed, pai
 	if paid <= 0 || paid > owed {
 		return errors.New("invalid number of paid periods")
 	}
-	result := database.GetDB().Model(&xray.ClientTraffic{}).
-		Where("inbound_id = ? AND email = ? AND debt_periods = ? AND COALESCE(shared_client_id, '') = ''", inboundID, email, owed).
-		Update("debt_periods", owed-paid)
-	if result.Error != nil {
-		return result.Error
+	return database.GetDB().Transaction(func(tx *gorm.DB) error {
+		var traffic xray.ClientTraffic
+		if err := tx.Where("inbound_id = ? AND email = ?", inboundID, email).First(&traffic).Error; err != nil {
+			return err
+		}
+		if traffic.DebtPeriods != owed {
+			return ErrClientDebtChanged
+		}
+		query := tx.Model(&xray.ClientTraffic{}).Where("debt_periods = ?", owed)
+		if traffic.SharedClientID != "" {
+			query = query.Where("shared_client_id = ?", traffic.SharedClientID)
+		} else {
+			query = query.Where("id = ?", traffic.Id)
+		}
+		result := query.Update("debt_periods", owed-paid)
+		if result.Error != nil {
+			return result.Error
+		}
+		if result.RowsAffected == 0 {
+			return ErrClientDebtChanged
+		}
+		return nil
+	})
+}
+
+// Mirror the balance on linked rows, but trigger the renewal report only once.
+func renewSharedConnections(tx *gorm.DB, traffic xray.ClientTraffic, start int64) error {
+	if err := tx.Model(&xray.ClientTraffic{}).Where("shared_client_id = ? AND id <> ?", traffic.SharedClientID, traffic.Id).
+		Updates(map[string]any{"up": 0, "down": 0, "enable": true, "debt_periods": gorm.Expr("debt_periods + 1")}).Error; err != nil {
+		return err
 	}
-	if result.RowsAffected != 1 {
-		return ErrClientDebtChanged
-	}
-	return nil
+	return tx.Model(&traffic).Updates(map[string]any{
+		"up": 0, "down": 0, "enable": true, "validity_start": start, "debt_periods": gorm.Expr("debt_periods + 1"),
+	}).Error
 }

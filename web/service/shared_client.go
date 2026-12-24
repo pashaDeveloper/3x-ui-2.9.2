@@ -175,7 +175,7 @@ func createSharedClient(userID int, request SharedClientRequest, supportsWireGua
 			}
 			stat := xray.ClientTraffic{
 				InboundId: inbound.Id, CreatorAdminID: user.Id, Email: email, Enable: true,
-				SharedClientID: account.ID,
+				SharedClientID: account.ID, DebtPeriods: 1,
 			}
 			if err := tx.Create(&stat).Error; err != nil {
 				return err

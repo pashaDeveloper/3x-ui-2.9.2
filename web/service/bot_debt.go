@@ -22,9 +22,16 @@ func botLastConnection(lastOnline int64) string {
 func botDebtorPage(inbounds []*model.Inbound, page int) ([]xray.ClientTraffic, int) {
 	const pageSize = 10
 	var debtors []xray.ClientTraffic
+	seen := make(map[string]bool)
 	for _, inbound := range inbounds {
 		for _, client := range inbound.ClientStats {
 			if client.DebtPeriods > 0 {
+				if client.SharedClientID != "" {
+					if seen[client.SharedClientID] {
+						continue
+					}
+					seen[client.SharedClientID] = true
+				}
 				debtors = append(debtors, client)
 			}
 		}

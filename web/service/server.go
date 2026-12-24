@@ -18,6 +18,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/mhsanaei/3x-ui/v2/config"
@@ -193,6 +194,8 @@ type LogEntry struct {
 	Email       string
 	Event       int
 }
+
+var serverPublicIP atomic.Value
 
 func getPublicIP(url string) string {
 	client := &http.Client{
@@ -388,6 +391,9 @@ func (s *ServerService) GetStatus(lastStatus *Status) *Status {
 
 	status.PublicIP.IPv4 = s.cachedIPv4
 	status.PublicIP.IPv6 = s.cachedIPv6
+	if ip := publicSubscriptionIP(s.cachedIPv4, s.cachedIPv6); ip != "" {
+		serverPublicIP.Store(ip)
+	}
 
 	// Xray status
 	if s.xrayService.IsXrayRunning() {

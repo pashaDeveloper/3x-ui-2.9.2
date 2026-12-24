@@ -4,6 +4,7 @@ class DBInbound {
         this.id = 0;
         this.userId = 0;
         this.ownerName = "";
+        this.clientVisibility = null;
         this.up = 0;
         this.down = 0;
         this.total = 0;

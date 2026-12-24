@@ -242,6 +242,7 @@
 "deleteClient" = "حذف کاربر"
 "deleteClientContent" = "آیا مطمئن به حذف کاربر هستید؟"
 "resetTrafficContent" = "آیا مطمئن به ریست ترافیک هستید؟"
+"resetSharedTrafficContent" = "ترافیک این حساب مشترک در همهٔ پورت‌های متصل صفر می‌شود. ادامه می‌دهید؟"
 "copyLink" = "کپی لینک"
 "address" = "آدرس"
 "network" = "شبکه"

@@ -130,7 +130,7 @@
                             <a-popover title='{{ i18n "online" }}' :trigger="['hover', 'click']"
                               :overlay-class-name="themeSwitcher.currentTheme">
                               <template slot="content">
-                                <div v-for="clientEmail in onlineClients" :key="clientEmail">
+                                <div v-for="clientEmail in visibleOnlineClients" :key="clientEmail">
                                   <a-space :size="4">
                                     <bdi>[[ clientEmail ]]</bdi>
                                     <span>[[ formatOnlineActivity() ]]</span>
@@ -141,7 +141,7 @@
                                 </div>
                               </template>
                               <a-tag color="blue">{{ i18n "online" }} · [[
-                                onlineClients.length ]]</a-tag>
+                                visibleOnlineClients.length ]]</a-tag>
                             </a-popover>
                           </div>
                         </a-space>
@@ -779,8 +779,8 @@
                     <template slot="expandedRowRender" slot-scope="record">
                       <a-table v-if="record.isWireguard && wireguardEditor && wireguardEditor.dbInbound.id === record.id"
                         :columns="isMobile ? innerMobileColumns : innerColumns"
-                        :data-source="wireguardEditor.inbound.settings.peers" row-key="publicKey"
-                        :pagination="pagination(wireguardEditor.inbound.settings.peers)"
+                        :data-source="visiblePeers(record, wireguardEditor.inbound.settings.peers)" row-key="publicKey"
+                        :pagination="pagination(visiblePeers(record, wireguardEditor.inbound.settings.peers))"
                         :style="{ margin: `-10px ${isMobile ? '2px' : '22px'} -11px` }">
                         <template v-for="actionSlot in ['actions', 'actionMenu']" :slot="actionSlot" slot-scope="text, peer">
 
@@ -895,8 +895,8 @@
                       </a-table>
                       <a-table v-if="!record.isWireguard" :row-key="client => client.id"
                         :columns="isMobile ? innerMobileColumns : innerColumns"
-                        :data-source="getInboundClients(record)"
-                        :pagination=pagination(getInboundClients(record))
+                        :data-source="visibleClients(record)"
+                        :pagination=pagination(visibleClients(record))
                         :style="{ margin: `-10px ${isMobile ? '2px' : '22px'} -11px` }">
                         {{template "component/aClientTable" .}}
                       </a-table>
@@ -1531,13 +1531,25 @@
           this.searchInbounds(this.searchKey);
         }
       },
+      ownsClient(record, client) {
+        const visibility = record.clientVisibility;
+        if (!visibility) return true;
+        return visibility['email:' + (client.email || '').toLowerCase()] ?? visibility.default;
+      },
+      visibleClients(record) {
+        return (this.getInboundClients(record) || []).filter(client => this.ownsClient(record, client));
+      },
+      visiblePeers(record, peers) {
+        const visibility = record.clientVisibility;
+        return visibility ? peers.filter(peer => visibility['peer:' + peer.publicKey]) : peers;
+      },
       getClientCounts(dbInbound, inbound) {
         let clientCount = 0, active = [], deactive = [], depleted = [], expiring = [], online = [], comments = new Map();
-        clients = inbound.clients;
-        clientStats = dbInbound.clientStats
-        now = new Date().getTime()
+        const clients = inbound.clients?.filter(client => this.ownsClient(dbInbound, client));
+        const clientStats = (dbInbound.clientStats || []).filter(stat => this.ownsClient(dbInbound, stat));
+        const now = new Date().getTime()
         if (inbound.protocol === Protocols.WIREGUARD) {
-          const peers = inbound.settings.peers;
+          const peers = this.visiblePeers(dbInbound, inbound.settings.peers);
           clientCount = peers.length;
           peers.forEach((peer, index) => {
             const name = peer.name || 'Peer ' + (index + 1);
@@ -1586,7 +1598,7 @@
           expiring: expiring,
           online: online,
           comments: comments,
-          debtors: (clientStats || []).filter(stats => stats.debtPeriods > 0 && !stats.sharedClientId),
+          debtors: (clientStats || []).filter(stats => stats.debtPeriods > 0),
         };
       },
 
@@ -1602,7 +1614,7 @@
               if (inboundSettings.hasOwnProperty('clients')) {
                 const searchedSettings = { "clients": [] };
                 inboundSettings.clients.forEach(client => {
-                  if (ObjectUtil.deepSearch(client, key)) {
+                  if (this.ownsClient(inbound, client) && ObjectUtil.deepSearch(client, key)) {
                     searchedSettings.clients.push(client);
                   }
                 });
@@ -2097,25 +2109,26 @@
       },
       canRenewClient(inbound, email) {
         const stats = this.getClientStats(inbound, email);
-        return !!stats && !stats.sharedClientId;
+        return !!stats;
       },
       clientDebt(inbound, email) {
         const stats = this.getClientStats(inbound, email);
-        return stats && !stats.sharedClientId ? stats.debtPeriods || 0 : 0;
+        return stats?.debtPeriods || 0;
       },
       debtColor(periods) {
         return periods === 1 ? '#d99b00' : periods === 2 ? '#cf2433' : '#000';
       },
       renewClient(inbound, email) {
         const stats = this.getClientStats(inbound, email);
-        if (!stats || stats.sharedClientId) return;
+        if (!stats) return;
         const expectedStart = stats.validityStart || 0;
         const days = expectedStart > 0 && stats.expiryTime > expectedStart
           ? Math.ceil((stats.expiryTime - expectedStart) / 86400000)
-          : 30;
+          : stats.expiryTime < 0 ? Math.ceil(-stats.expiryTime / 86400000) : 30;
         this.$confirm({
           title: '{{ i18n "clientDebt.renew" }} · ' + email,
-          content: '{{ i18n "clientDebt.renewDuration" }} ' + days + ' {{ i18n "day" }}. {{ i18n "clientDebt.renewConfirm" }}',
+          content: (stats.sharedClientId && !stats.expiryTime ? '' : '{{ i18n "clientDebt.renewDuration" }} ' + days + ' {{ i18n "day" }}. ') +
+            '{{ i18n "clientDebt.renewConfirm" }}' + (stats.sharedClientId ? ' {{ i18n "pages.inbounds.resetSharedTrafficContent" }}' : ''),
           class: themeSwitcher.currentTheme,
           okText: '{{ i18n "confirm" }}',
           cancelText: '{{ i18n "cancel" }}',
@@ -2152,7 +2165,9 @@
         if (confirmation) {
           this.$confirm({
             title: '{{ i18n "pages.inbounds.resetTraffic"}}' + ' ' + client.email,
-            content: '{{ i18n "pages.inbounds.resetTrafficContent"}}',
+            content: this.getClientStats(this.dbInbounds.find(row => row.id === dbInboundId), client.email)?.sharedClientId
+              ? '{{ i18n "pages.inbounds.resetSharedTrafficContent" }}'
+              : '{{ i18n "pages.inbounds.resetTrafficContent"}}',
             class: themeSwitcher.currentTheme,
             okText: '{{ i18n "reset"}}',
             cancelText: '{{ i18n "cancel"}}',
@@ -2319,7 +2334,7 @@
       },
       exportSubs(dbInboundId) {
         const dbInbound = this.dbInbounds.find(row => row.id === dbInboundId);
-        const clients = this.getInboundClients(dbInbound);
+        const clients = this.visibleClients(dbInbound);
         let subLinks = []
         if (clients != null) {
           clients.forEach(c => {
@@ -2347,7 +2362,7 @@
       exportAllSubs() {
         let subLinks = []
         for (const dbInbound of this.dbInbounds) {
-          const clients = this.getInboundClients(dbInbound);
+          const clients = this.visibleClients(dbInbound);
           if (clients != null) {
             clients.forEach(c => {
               if (c.subId && c.subId.length > 0) {
@@ -2526,6 +2541,13 @@
         const preset = this.clientPresets.find(plan => plan.volumeGB === volumeGB && plan.days === days);
         return preset ? volumeGB + ':' + days : undefined;
       },
+      visibleOnlineClients() {
+        {{ if .is_superuser }}
+        return this.dbInbounds.flatMap(row => this.clientCount[row.id]?.online || []);
+        {{ else }}
+        return this.onlineClients;
+        {{ end }}
+      },
       total() {
         let down = 0, up = 0, allTime = 0;
         let clients = 0, deactive = [], depleted = [], expiring = [], debtors = [];
@@ -2549,7 +2571,7 @@
           deactive: deactive,
           depleted: depleted,
           expiring: expiring,
-          debtors: debtors,
+          debtors: [...new Map(debtors.map(d => [d.sharedClientId || d, d])).values()],
         };
       }
     },
